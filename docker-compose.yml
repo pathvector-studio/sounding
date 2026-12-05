@@ -34,7 +34,7 @@ x-app-common: &app-common
 
 services:
   sounding-db:
-    image: postgres:16
+    image: postgres:19
     container_name: ${SOUNDING_INSTANCE:-sounding}-db
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?}
