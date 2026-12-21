@@ -6,6 +6,9 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ## [Unreleased]
 
+### Added
+- Draft spec for an evaluation set and prompt regression tests for "where it stands" (`specs/eval-set.md`); nothing changes in how Sounding runs yet.
+
 ## [0.1.0] - 2026-11-12
 
 First preview release. Sounding fetches the IETF mailing lists and RSS / Atom feeds you choose, picks what matches your interest profile, and sends a daily digest of where each discussion stands, with links to the sources. It runs on your machine with Docker Compose and uses your own LLM key; with the default `LLM_PROVIDER=none` nothing is sent to an LLM.
