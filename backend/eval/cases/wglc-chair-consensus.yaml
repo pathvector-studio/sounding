@@ -1,0 +1,75 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: wglc-chair-consensus
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "WGLC で論点 2 つ。議長が片方に rough consensus を宣言（agreed、議長のメッセージを引く）、もう片方は open。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-03-02T09:00Z"
+        author: Grace Dummy
+        subject: "[example-wg] WGLC: draft-example-route-check-04"
+        body: |
+          This message starts a two-week working group last call for draft-example-route-check-04,
+          ending 2026-03-16. Please send your comments to the list and say whether you support publication.
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a2
+        date: "2026-03-03T10:15Z"
+        author: Alice Example
+        in_reply_to: a1
+        body: |
+          I think the thirty second default for the refresh timer in Section 3 is far too aggressive
+          for large deployments with slow validators. I propose 90 seconds.
+      - ref: a3
+        date: "2026-03-04T08:40Z"
+        author: Bob Sample
+        in_reply_to: a2
+        body: "Agree with Alice, 90 seconds is what we run in practice."
+      - ref: a4
+        date: "2026-03-05T13:05Z"
+        author: Carol Test
+        in_reply_to: a2
+        body: "Speaking as an author: fine with 90 seconds, we will change it in the next revision."
+      - ref: a5
+        date: "2026-03-06T16:20Z"
+        author: Dan Placeholder
+        in_reply_to: a1
+        body: |
+          I would like the error report in Section 5 to be a MUST, otherwise operators will never
+          find out why their routes were rejected by a neighbour.
+      - ref: a6
+        date: "2026-03-07T07:55Z"
+        author: Erin Demo
+        in_reply_to: a5
+        body: "Disagree. A MUST there is a burden for small implementations; SHOULD is enough."
+      - ref: a7
+        date: "2026-03-17T09:30Z"
+        author: Grace Dummy
+        in_reply_to: a1
+        body: |
+          The last call has ended. The chairs find rough consensus to change the refresh timer default
+          in Section 3 to 90 seconds. The question of MUST versus SHOULD for the error report in Section 5
+          is not settled; authors, please propose text and we will discuss it at IETF 999.
+
+          Grace Dummy, for the example-wg chairs
+    expect:
+      issues:
+        - id: timer-default
+          note: Section 3 のタイマーの既定値（30 秒か 90 秒か）。議長が 90 秒で rough consensus を宣言
+          anchors: [a2, a3, a4, a7]
+          status: agreed
+          must_cite: [a7]
+          positions: [[Alice Example, Bob Sample]]
+        - id: error-report
+          note: Section 5 のエラー報告を MUST にするか SHOULD にするか。未決着
+          anchors: [a5, a6]
+          status: open
+          positions: [[Dan Placeholder], [Erin Demo]]
+      not_agreed: [[a5, a6]]
+      agreed_min: 1
+      agreed_max: 1
+      next: [IETF 999]

@@ -1,0 +1,63 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: parked-to-interim
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "議長が論点を interim 会合に先送り → parked、next に会合の日付。別の論点は open のまま。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-06-01T09:00Z"
+        author: Dan Placeholder
+        subject: "[example-wg] draft-example-path-metrics: metric registry"
+        body: |
+          Should the new metrics in draft-example-path-metrics-01 live in a fresh IANA registry or extend
+          the existing one? A fresh registry keeps things clean, but every implementation would then
+          need to update its parsing code.
+      - ref: a2
+        date: "2026-06-01T14:00Z"
+        author: Erin Demo
+        in_reply_to: a1
+        body: "Extending the existing registry avoids churn for implementers."
+      - ref: a3
+        date: "2026-06-02T08:30Z"
+        author: Frank Mock
+        in_reply_to: a1
+        body: "A fresh registry is cleaner; the old one has odd allocation rules."
+      - ref: a4
+        date: "2026-06-03T10:00Z"
+        author: Grace Dummy
+        in_reply_to: a1
+        body: |
+          This needs more time than the list can give it right now. The chairs are deferring the registry
+          question to the interim meeting on 2026-07-08; please hold further discussion until then.
+          Separately, the authors ask whether anyone objects to renaming the "cost" metric to "weight".
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a5
+        date: "2026-06-03T15:30Z"
+        author: Alice Example
+        in_reply_to: a4
+        body: "No objection to the rename."
+      - ref: a6
+        date: "2026-06-04T09:10Z"
+        author: Bob Sample
+        in_reply_to: a4
+        body: "I would keep cost. Weight is already overloaded in two other documents."
+    expect:
+      issues:
+        - id: registry
+          note: 新しい IANA レジストリか既存の拡張か。議長が interim に先送り
+          anchors: [a1, a2, a3, a4]
+          status: parked
+          positions: [[Erin Demo], [Frank Mock]]
+        - id: rename
+          note: cost を weight に改名するか。賛否が分かれたまま
+          anchors: [a5, a6]
+          status: open
+          positions: [[Alice Example], [Bob Sample]]
+      not_agreed: [[a1, a2, a3], [a5, a6]]
+      agreed_max: 0
+      next: ["2026-07-08"]

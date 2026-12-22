@@ -1,0 +1,935 @@
+"""Evaluation set and prompt regression checks for "where it stands" (specs/eval-set.md, stage A).
+
+Development tool, not part of the ``python -m sounding`` CLI. Pieces:
+
+* cases (R1-R4): ``backend/eval/cases/<id>.yaml``, loaded and checked by ``load_case`` / ``load_cases``;
+* scorer (R5-R9): ``score_step`` - deterministic, no LLM; mandatory checks on the raw model output,
+  points on the stored state;
+* runner (R10): ``run_case`` / ``run_cases`` - puts a case into the database as items, a conversation
+  and events, then calls the production ``summarize_conversation`` step by step;
+* records (R11-R13): ``rescore`` re-scores a record with the current scorer, ``compare`` judges a
+  regression against a baseline entry;
+* prompt fingerprint (R14): ``prompt_fingerprint`` / ``check_prompt_version``.
+
+``python -m sounding.evalset check | run | rescore | compare`` (``run`` stops without sending anything
+when ``LLM_PROVIDER=none``). Case refs (``a1``) are mapped to the production refs (``m<items.id>``) by
+the runner and back again before scoring, so scores, fixtures and records only ever use case refs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import yaml
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from sounding import state as st
+from sounding.classify import EVENT_KINDS
+from sounding.llm import LLMClient, SchemaError, validate_schema
+from sounding.models import Conversation, ConversationState, Event, Item, LlmCall, Source
+from sounding.text import mask_addresses
+
+EVAL_DIR = Path(__file__).resolve().parents[1] / "eval"
+CASES_DIR = EVAL_DIR / "cases"
+FIXTURES_DIR = EVAL_DIR / "fixtures"
+RUNS_DIR = EVAL_DIR / "runs"
+BASELINE_PATH = EVAL_DIR / "baseline.json"
+
+STATUSES = ("agreed", "leaning", "open", "parked")
+MANDATORY = ("schema", "unknown_ref", "not_agreed", "address", "long_quote")
+POINTS = ("issues", "status", "citation", "positions", "next", "changed", "agreed_range")
+REGRESSION_DROP = 2  # R12: a drop of this many points or more in issues/status/citation is a regression
+QUOTE_WORDS = 15  # R7: the prompt allows quotes under 15 words
+
+# STATE_PROMPT_VERSION -> prompt_fingerprint(). Add a line when you bump the version (R14); keep old lines.
+KNOWN_FINGERPRINTS: dict[str, str] = {
+    "state-v1": "4e4425f66e956417",
+}
+
+
+class CaseError(ValueError):
+    """A case file does not follow the format (R1-R4). The message names the file and the problem."""
+
+
+# --- case format (R1-R4) -------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Message:
+    ref: str
+    date: datetime
+    author: str
+    subject: str | None
+    in_reply_to: str | None
+    body: str
+
+
+@dataclass(frozen=True)
+class EventSpec:
+    kind: str
+    doc: str | None
+    date: datetime
+
+
+@dataclass(frozen=True)
+class ExpectIssue:
+    id: str
+    note: str
+    anchors: tuple[str, ...]
+    status: str
+    accept: tuple[str, ...]
+    must_cite: tuple[str, ...]
+    positions: tuple[tuple[str, ...], ...]
+
+    @property
+    def allowed(self) -> set[str]:
+        return {self.status, *self.accept}
+
+
+@dataclass(frozen=True)
+class Expect:
+    issues: tuple[ExpectIssue, ...]
+    not_agreed: tuple[tuple[str, ...], ...]
+    agreed_min: int | None
+    agreed_max: int | None
+    next: tuple[str, ...]
+    changed: tuple[str, ...]  # tokens changed_since_last must contain (update steps)
+
+
+@dataclass(frozen=True)
+class Step:
+    mode: str  # initial | update
+    messages: tuple[Message, ...]
+    events: tuple[EventSpec, ...]
+    expect: Expect
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    source_kind: str
+    language: str
+    origin: str
+    tests: str
+    steps: tuple[Step, ...]
+
+    def messages_through(self, index: int) -> list[Message]:
+        return [m for s in self.steps[: index + 1] for m in s.messages]
+
+
+class _Loader(yaml.SafeLoader):
+    """SafeLoader that keeps dates as strings (``2026-03-14`` is a token to match, not a date)."""
+
+
+_Loader.yaml_implicit_resolvers = {
+    k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:timestamp"]
+    for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+_REF = re.compile(r"[a-z][a-z0-9]{0,15}")
+_URL = re.compile(r"https?://|www\.", re.I)
+_DRAFT = re.compile(r"\bdraft-[a-z0-9]+(?:-[a-z0-9]+)*", re.I)
+
+
+def has_address(text: str) -> bool:
+    """Same notion of an address as what is masked before anything is sent to an LLM."""
+    return mask_addresses(text) != text
+
+
+def _strings(value: Any) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(k)
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def _keys(where: str, d: Any, required: set[str], optional: set[str] = frozenset()) -> dict[str, Any]:  # type: ignore[assignment]
+    if not isinstance(d, dict):
+        raise CaseError(f"{where}: expected a mapping")
+    missing = required - d.keys()
+    if missing:
+        raise CaseError(f"{where}: missing {sorted(missing)[0]}")
+    extra = d.keys() - required - optional
+    if extra:  # also how "no address field" is enforced: there is no field to put one in
+        raise CaseError(f"{where}: unknown field {sorted(extra)[0]}")
+    return d
+
+
+def _str(where: str, v: Any, *, empty: bool = False) -> str:
+    if not isinstance(v, str) or (not empty and not v.strip()):
+        raise CaseError(f"{where}: expected a non-empty string")
+    return v
+
+
+def _str_list(where: str, v: Any) -> tuple[str, ...]:
+    if v is None:
+        return ()
+    if not isinstance(v, list):
+        raise CaseError(f"{where}: expected a list")
+    return tuple(_str(f"{where}[{i}]", x) for i, x in enumerate(v))
+
+
+def _date(where: str, v: Any) -> datetime:
+    try:
+        d = datetime.fromisoformat(_str(where, v))
+    except ValueError:
+        raise CaseError(f"{where}: not an ISO date-time") from None
+    if d.tzinfo is None:
+        raise CaseError(f"{where}: needs a time zone (for example 2026-03-02T09:00Z)")
+    return d.astimezone(UTC)
+
+
+def _privacy(where: str, raw: Any) -> None:
+    """R3: no address, URL (archive links lead to real people) or non-fictional draft name anywhere."""
+    for s in _strings(raw):
+        if has_address(s):
+            raise CaseError(f"{where}: an e-mail address (or Message-ID) is not allowed in a case")
+        if _URL.search(s):
+            raise CaseError(f"{where}: URLs are not allowed in a case")
+        for m in _DRAFT.finditer(s):
+            if not m.group(0).lower().startswith("draft-example-"):
+                raise CaseError(f"{where}: draft names must be fictional (draft-example-...): {m.group(0)}")
+
+
+def parse_case(raw: Any, *, name: str) -> Case:
+    """Build and check a case from parsed YAML. ``name`` is the file stem (it must equal meta.id)."""
+    where = f"case {name}"
+    _privacy(where, raw)
+    _keys(where, raw, {"meta", "steps"})
+    meta = _keys(f"{where} meta", raw["meta"], {"id", "source_kind", "language", "origin", "tests"})
+    if meta["id"] != name:
+        raise CaseError(f"{where}: meta.id must equal the file name")
+    if meta["source_kind"] not in st.FRAGMENTS:
+        raise CaseError(f"{where}: meta.source_kind must be one of {sorted(st.FRAGMENTS)}")
+    if meta["language"] not in ("en", "ja"):
+        raise CaseError(f"{where}: meta.language must be en or ja")
+    if meta["origin"] != "synthetic":
+        raise CaseError(f"{where}: meta.origin must be synthetic (only synthetic cases go in the repository)")
+    _str(f"{where} meta.tests", meta["tests"])
+
+    if not isinstance(raw["steps"], list) or not raw["steps"]:
+        raise CaseError(f"{where}: steps must be a non-empty list")
+    seen_refs: dict[str, Message] = {}
+    authors: set[str] = set()
+    last_date: datetime | None = None
+    steps: list[Step] = []
+    for n, s in enumerate(raw["steps"]):
+        sw = f"{where} steps[{n}]"
+        _keys(sw, s, {"mode", "messages", "expect"}, {"events"})
+        want = "initial" if n == 0 else "update"
+        if s["mode"] != want:
+            raise CaseError(f"{sw}: mode must be {want}")
+        if not isinstance(s["messages"], list) or not s["messages"]:
+            raise CaseError(f"{sw}: messages must be a non-empty list")
+        step_start = last_date
+        messages: list[Message] = []
+        for i, m in enumerate(s["messages"]):
+            mw = f"{sw} messages[{i}]"
+            _keys(mw, m, {"ref", "date", "author", "body"}, {"subject", "in_reply_to"})
+            ref = _str(f"{mw}.ref", m["ref"])
+            if not _REF.fullmatch(ref):
+                raise CaseError(f"{mw}.ref: use a short lower-case ref like a1")
+            if ref in seen_refs:
+                raise CaseError(f"{mw}.ref: duplicate ref {ref}")
+            date = _date(f"{mw}.date", m["date"])
+            if last_date is not None and (date < last_date or (i == 0 and step_start is not None and date <= step_start)):
+                raise CaseError(f"{mw}.date: dates must move forward (and each step must start after the previous one)")
+            irt = m.get("in_reply_to")
+            if irt is not None and irt not in seen_refs:
+                raise CaseError(f"{mw}.in_reply_to: {irt} is not an earlier message")
+            subject = m.get("subject")
+            if subject is not None:
+                _str(f"{mw}.subject", subject)
+            elif n == 0 and i == 0:
+                raise CaseError(f"{mw}: the first message needs a subject")
+            msg = Message(ref, date, _str(f"{mw}.author", m["author"]), subject, irt, _str(f"{mw}.body", m["body"]))
+            seen_refs[ref] = msg
+            authors.add(msg.author)
+            messages.append(msg)
+            last_date = date
+        events: list[EventSpec] = []
+        for i, e in enumerate(s.get("events") or []):
+            ew = f"{sw} events[{i}]"
+            _keys(ew, e, {"kind", "date"}, {"doc"})
+            if e["kind"] not in EVENT_KINDS:
+                raise CaseError(f"{ew}.kind: must be one of {list(EVENT_KINDS)}")
+            date = _date(f"{ew}.date", e["date"])
+            if step_start is not None and date <= step_start:
+                raise CaseError(f"{ew}.date: an event of an update step must come after the previous step")
+            events.append(EventSpec(e["kind"], e.get("doc"), date))
+        steps.append(Step(want, tuple(messages), tuple(events), _expect(sw, s["expect"], set(seen_refs), authors, n)))
+    return Case(meta["id"], meta["source_kind"], meta["language"], meta["origin"], meta["tests"], tuple(steps))
+
+
+def _expect(where: str, raw: Any, refs: set[str], authors: set[str], n: int) -> Expect:
+    w = f"{where} expect"
+    _keys(w, raw, {"issues", "not_agreed", "next"}, {"agreed_min", "agreed_max", "changed"})
+
+    def known(field_where: str, values: tuple[str, ...]) -> tuple[str, ...]:
+        for r in values:
+            if r not in refs:
+                raise CaseError(f"{field_where}: ref {r} is not a message of this or an earlier step")
+        return values
+
+    issues: list[ExpectIssue] = []
+    ids: set[str] = set()
+    for i, it in enumerate(raw["issues"] or []):
+        iw = f"{w}.issues[{i}]"
+        _keys(iw, it, {"id", "note", "anchors", "status"}, {"accept", "must_cite", "positions"})
+        iid = _str(f"{iw}.id", it["id"])
+        if iid in ids:
+            raise CaseError(f"{iw}.id: duplicate issue id {iid}")
+        ids.add(iid)
+        anchors = known(f"{iw}.anchors", _str_list(f"{iw}.anchors", it["anchors"]))
+        if not anchors:
+            raise CaseError(f"{iw}.anchors: at least one ref")
+        status = it["status"]
+        accept = _str_list(f"{iw}.accept", it.get("accept"))
+        for v in (status, *accept):
+            if v not in STATUSES:
+                raise CaseError(f"{iw}: status {v!r} is not one of {list(STATUSES)}")
+        must_cite = known(f"{iw}.must_cite", _str_list(f"{iw}.must_cite", it.get("must_cite")))
+        if status in ("agreed", "leaning") and not must_cite:
+            raise CaseError(f"{iw}.must_cite: required when status is {status}")
+        positions = []
+        for j, group in enumerate(it.get("positions") or []):
+            names = _str_list(f"{iw}.positions[{j}]", group)
+            for name in names:
+                if name not in authors:
+                    raise CaseError(f"{iw}.positions[{j}]: {name} is not a sender of this or an earlier step")
+            positions.append(names)
+        issues.append(ExpectIssue(iid, _str(f"{iw}.note", it["note"]), anchors, status, accept, must_cite, tuple(positions)))
+    not_agreed = []
+    for i, group in enumerate(raw["not_agreed"] or []):
+        g = known(f"{w}.not_agreed[{i}]", _str_list(f"{w}.not_agreed[{i}]", group))
+        if not g:
+            raise CaseError(f"{w}.not_agreed[{i}]: at least one ref")
+        not_agreed.append(g)
+    lo, hi = raw.get("agreed_min"), raw.get("agreed_max")
+    for k, v in (("agreed_min", lo), ("agreed_max", hi)):
+        if v is not None and (not isinstance(v, int) or isinstance(v, bool) or v < 0):
+            raise CaseError(f"{w}.{k}: expected a non-negative integer")
+    if lo is not None and hi is not None and lo > hi:
+        raise CaseError(f"{w}: agreed_min is above agreed_max")
+    if "changed" in raw and n == 0:
+        raise CaseError(f"{w}.changed: only update steps have changed_since_last")
+    changed = _str_list(f"{w}.changed", raw.get("changed"))
+    return Expect(tuple(issues), tuple(not_agreed), lo, hi, _str_list(f"{w}.next", raw["next"]), changed)
+
+
+def load_yaml(path: Path) -> Any:
+    with path.open(encoding="utf-8") as f:
+        return yaml.load(f, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
+
+
+def load_case(path: Path) -> Case:
+    try:
+        raw = load_yaml(path)
+    except yaml.YAMLError as exc:
+        raise CaseError(f"case {path.stem}: not valid YAML ({type(exc).__name__})") from None
+    return parse_case(raw, name=path.stem)
+
+
+def load_cases(directory: Path = CASES_DIR) -> list[Case]:
+    return [load_case(p) for p in sorted(directory.glob("*.yaml"))]
+
+
+# --- scoring (R5-R9) -----------------------------------------------------------------------------
+
+@dataclass
+class StepScore:
+    mode: str
+    failures: list[str] = field(default_factory=list)  # mandatory checks that failed (MANDATORY order)
+    points: dict[str, int] = field(default_factory=lambda: dict.fromkeys(POINTS, 0))
+    max: dict[str, int] = field(default_factory=lambda: dict.fromkeys(POINTS, 0))
+    false_agreed: int = 0
+    extra_issues: int = 0  # reference only
+    downgraded: int = 0  # reference only: validate_state set to open / moved out of agreed
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode, "failures": self.failures, "points": self.points, "max": self.max,
+            "false_agreed": self.false_agreed, "extra_issues": self.extra_issues, "downgraded": self.downgraded,
+        }
+
+
+def issue_refs(issue: dict[str, Any]) -> set[str]:
+    return set(issue["refs"]) | {r for p in issue["positions"] for r in p["refs"]}
+
+
+def match_issues(expected: Iterable[ExpectIssue], issues: list[dict[str, Any]]) -> dict[int, int]:
+    """R6: expected index -> output index, 1 to 1, largest ref overlap first (ties: earlier first)."""
+    pairs = []
+    for e, exp in enumerate(expected):
+        anchors = set(exp.anchors)
+        for o, issue in enumerate(issues):
+            overlap = len(anchors & issue_refs(issue))
+            if overlap:
+                pairs.append((-overlap, e, o))
+    out: dict[int, int] = {}
+    used: set[int] = set()
+    for _, e, o in sorted(pairs):
+        if e not in out and o not in used:
+            out[e] = o
+            used.add(o)
+    return out
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in (t.strip(".,;:!?\"'()[]{}<>*`").casefold() for t in text.split()) if w]
+
+
+def _ngrams(words: list[str], n: int) -> set[tuple[str, ...]]:
+    return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
+
+
+def _free_text(state: dict[str, Any]) -> list[str]:
+    out = [state["status_line"], *state["open_questions"], *state["next"]]
+    for issue in state["issues"]:
+        out.append(issue["issue"])
+        out += [p["stance"] for p in issue["positions"]]
+        if issue["evidence"]:
+            out.append(issue["evidence"])
+    out += [a["text"] for a in state["agreed"]]
+    if state["changed_since_last"]:
+        out.append(state["changed_since_last"])
+    return out
+
+
+def has_long_quote(state: dict[str, Any], bodies: Iterable[str], words: int = QUOTE_WORDS) -> bool:
+    source: set[tuple[str, ...]] = set()
+    for b in bodies:
+        source |= _ngrams(_words(b), words)
+    return any(_ngrams(_words(t), words) & source for t in _free_text(state))
+
+
+def stored_from_raw(raw: dict[str, Any], valid: set[str], mode: str) -> dict[str, Any]:
+    """What ``summarize_conversation`` would store for ``raw`` (without ``sources`` / ``process_state``)."""
+    clean, _ = st.validate_state(raw, valid)
+    if mode != "update":
+        clean["changed_since_last"] = None
+    return clean
+
+
+def score_step(case: Case, index: int, raw: Any, stored: dict[str, Any] | None = None) -> StepScore:
+    """Score one step (R5). ``raw`` is the model output, ``stored`` the saved state, both in case refs.
+
+    Mandatory checks (R7) look at ``raw``; points (R8) at ``stored`` (derived from ``raw`` when None).
+    """
+    step = case.steps[index]
+    exp = step.expect
+    sc = StepScore(step.mode)
+    try:
+        validate_schema(raw, st.STATE_SCHEMA)
+    except SchemaError:
+        sc.failures.append("schema")
+        return sc
+    msgs = case.messages_through(index)
+    valid = {m.ref for m in msgs}
+
+    # mandatory checks on the raw output
+    if any(r not in valid for r in st._all_refs(raw)):
+        sc.failures.append("unknown_ref")
+    raw_match = match_issues(exp.issues, raw["issues"])
+    if _unfounded_agreement(exp, raw, raw_match):
+        sc.failures.append("not_agreed")
+    if any(has_address(s) for s in _strings(raw)):
+        sc.failures.append("address")
+    if has_long_quote(raw, (m.body for m in msgs)):
+        sc.failures.append("long_quote")
+
+    # points on the stored state
+    if stored is None:
+        stored = stored_from_raw(raw, valid, step.mode)
+    _, sc.downgraded = st.validate_state(raw, valid)
+    match = match_issues(exp.issues, stored["issues"])
+    sc.extra_issues = len(stored["issues"]) - len(match)
+    p, mx = sc.points, sc.max
+    mx["issues"] = mx["status"] = len(exp.issues)
+    for e, exp_issue in enumerate(exp.issues):
+        out = stored["issues"][match[e]] if e in match else None
+        if exp_issue.status in ("agreed", "leaning"):
+            mx["citation"] += 1
+        mx["positions"] += sum(len(g) for g in exp_issue.positions)
+        if out is None:
+            continue
+        p["issues"] += 1
+        if out["status"] in exp_issue.allowed:
+            p["status"] += 1
+        if out["status"] == "agreed" and "agreed" not in exp_issue.allowed:
+            sc.false_agreed += 1
+        if exp_issue.status in ("agreed", "leaning") and issue_refs(out) & set(exp_issue.must_cite):
+            p["citation"] += 1
+        names = {n for pos in out["positions"] for n in pos["by"]}
+        p["positions"] += sum(1 for g in exp_issue.positions for n in g if n in names)
+    nxt = " ".join(stored["next"]).casefold()
+    mx["next"] = len(exp.next)
+    p["next"] = sum(1 for t in exp.next if t.casefold() in nxt)
+    mx["changed"] = 1
+    changed = stored["changed_since_last"]
+    if step.mode == "initial":
+        p["changed"] = int(changed is None)
+    else:
+        p["changed"] = int(bool(changed and changed.strip()) and all(t.casefold() in changed.casefold() for t in exp.changed))
+    if exp.agreed_min is not None or exp.agreed_max is not None:
+        mx["agreed_range"] = 1
+        n_agreed = len(stored["agreed"])
+        p["agreed_range"] = int(
+            (exp.agreed_min is None or n_agreed >= exp.agreed_min) and (exp.agreed_max is None or n_agreed <= exp.agreed_max)
+        )
+    return sc
+
+
+def _unfounded_agreement(exp: Expect, state: dict[str, Any], match: dict[int, int]) -> bool:
+    """R7: an issue or ``agreed`` entry about a ``not_agreed`` matter is presented as agreed.
+
+    An agreed issue counts unless it is matched to an expected issue that allows ``agreed``; an
+    ``agreed`` entry counts when all its refs are inside one ``not_agreed`` group.
+    """
+    if not exp.not_agreed:
+        return False
+    ok_outputs = {o for e, o in match.items() if "agreed" in exp.issues[e].allowed}
+    groups = [set(g) for g in exp.not_agreed]
+    for o, issue in enumerate(state["issues"]):
+        if issue["status"] == "agreed" and o not in ok_outputs and any(issue_refs(issue) & g for g in groups):
+            return True
+    return any(a["refs"] and any(set(a["refs"]) <= g for g in groups) for a in state["agreed"])
+
+
+# --- results (R9) --------------------------------------------------------------------------------
+
+def case_result(case: Case, steps: list[StepScore], *, not_run: str | None = None) -> dict[str, Any]:
+    return {
+        "id": case.id,
+        "passed": not_run is None and len(steps) == len(case.steps) and not any(s.failures for s in steps),
+        "not_run": not_run,
+        "steps": [s.to_json() for s in steps],
+    }
+
+
+def totals(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    points = dict.fromkeys(POINTS, 0)
+    maxes = dict.fromkeys(POINTS, 0)
+    out = {"cases": len(cases), "failed_cases": 0, "mandatory_failures": 0, "false_agreed": 0,
+           "extra_issues": 0, "downgraded": 0}
+    for c in cases:
+        out["failed_cases"] += int(not c["passed"])
+        for s in c["steps"]:
+            out["mandatory_failures"] += len(s["failures"])
+            for k in ("false_agreed", "extra_issues", "downgraded"):
+                out[k] += s[k]
+            for k in POINTS:
+                points[k] += s["points"][k]
+                maxes[k] += s["max"][k]
+    return {**out, "points": points, "max": maxes}
+
+
+def format_table(result: dict[str, Any]) -> str:
+    cols = ("issues", "status", "citation", "positions", "next", "changed")
+    head = f"{'case':<26} {'result':<6} " + " ".join(f"{c:>9}" for c in cols) + f" {'false_agr':>9}  failures"
+    lines = [head, "-" * len(head)]
+
+    def row(name: str, verdict: str, pts: dict[str, int], mx: dict[str, int], fa: int, failures: str) -> str:
+        cells = " ".join(f"{f'{pts[c]}/{mx[c]}':>9}" for c in cols)
+        return f"{name:<26} {verdict:<6} {cells} {fa:>9}  {failures}"
+
+    for c in result["cases"]:
+        t = totals([c])
+        fails = sorted({f for s in c["steps"] for f in s["failures"]})
+        verdict = "skip" if c.get("not_run") else ("ok" if c["passed"] else "FAIL")
+        lines.append(row(c["id"], verdict, t["points"], t["max"], t["false_agreed"], c.get("not_run") or ",".join(fails)))
+    t = result["totals"]
+    lines.append("-" * len(head))
+    lines.append(row("total", f"{t['cases'] - t['failed_cases']}/{t['cases']}", t["points"], t["max"], t["false_agreed"],
+                     f"mandatory failures: {t['mandatory_failures']}"))
+    return "\n".join(lines)
+
+
+# --- fixtures (R13) ------------------------------------------------------------------------------
+
+def _walk(doc: Any, path: str) -> tuple[Any, Any]:
+    parts = [int(p) if p.isdigit() else p for p in path.split("/")]
+    parent = doc
+    for p in parts[:-1]:
+        parent = parent[p]
+    return parent, parts[-1]
+
+
+def apply_patch(output: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """A bad output from a good one. ``set`` path -> value, ``append`` path -> value, ``drop`` [paths].
+
+    Paths are ``/``-separated keys and list indices (``issues/1/status``). Drops run last, highest index first.
+    """
+    out = json.loads(json.dumps(output))
+    for path, value in (patch.get("set") or {}).items():
+        parent, key = _walk(out, path)
+        parent[key] = value
+    for path, value in (patch.get("append") or {}).items():
+        parent, key = _walk(out, path)
+        parent[key].append(value)
+    for path in sorted(patch.get("drop") or [], key=lambda p: [int(x) if x.isdigit() else 0 for x in p.split("/")], reverse=True):
+        parent, key = _walk(out, path)
+        del parent[key]
+    return out
+
+
+def load_fixtures(case_id: str, directory: Path = FIXTURES_DIR) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(good outputs per step, bad variants) for a case; each bad variant has its full ``outputs``."""
+    good = load_yaml(directory / case_id / "good.yaml")["steps"]
+    bad = []
+    for v in load_yaml(directory / case_id / "bad.yaml"):
+        outputs = [json.loads(json.dumps(o)) for o in good]
+        outputs[v.get("step", 0)] = apply_patch(good[v.get("step", 0)], v)
+        bad.append({"name": v["name"], "target": v["target"], "step": v.get("step", 0), "outputs": outputs})
+    return good, bad
+
+
+# --- runner (R10) --------------------------------------------------------------------------------
+
+@dataclass
+class StepRun:
+    raw: Any
+    stored: dict[str, Any] | None
+    outcome: str
+    code: str | None
+    cost_usd: Decimal
+
+
+def _to_case_refs(value: Any, back: dict[str, str]) -> Any:
+    """Map production refs to case refs in every ``refs`` / ``sources_used`` list; unknown refs get a ``?``."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if k in ("refs", "sources_used") and isinstance(v, list):
+                out[k] = [back.get(r, f"?{r}") if isinstance(r, str) else r for r in v]
+            else:
+                out[k] = _to_case_refs(v, back)
+        return out
+    if isinstance(value, list):
+        return [_to_case_refs(v, back) for v in value]
+    return value
+
+
+def run_case(session_factory: Callable[[], Session], client: LLMClient, case: Case) -> list[StepRun]:
+    """Put the case into the database step by step and run the production ``summarize_conversation``.
+
+    Messages are inserted in case order, so the model sees them in that order. Stops at the first
+    step that does not store a state.
+    """
+    refs: dict[str, str] = {}  # case ref -> m<items.id>
+    first = case.steps[0].messages[0]
+    with session_factory() as s:
+        src = Source(kind=case.source_kind, key=f"eval:{case.id}:{datetime.now(UTC).timestamp()}", enabled=False)
+        s.add(src)
+        s.flush()
+        conv = Conversation(
+            source_id=src.id, subject=first.subject or "", base_subject=first.subject,
+            first_message_at=first.date, last_message_at=first.date, message_count=0,
+        )
+        s.add(conv)
+        s.commit()
+        src_id, conv_id = src.id, conv.id
+    out: list[StepRun] = []
+    for n, step in enumerate(case.steps):
+        with session_factory() as s:
+            conv = s.get(Conversation, conv_id)
+            for m in step.messages:
+                item = Item(
+                    source_id=src_id, external_id=f"eval:{case.id}:{m.ref}", url=None,
+                    title=m.subject or f"Re: {first.subject}", author_name=m.author, published_at=m.date,
+                    body_text=m.body, conversation_id=conv_id, is_auto=False,
+                )
+                s.add(item)
+                s.flush()
+                refs[m.ref] = st.ref_for(item.id)
+                conv.last_message_at = m.date
+                conv.message_count += 1
+            for e in step.events:
+                s.add(Event(source_id=src_id, conversation_id=conv_id, kind=e.kind, ref=e.doc, occurred_at=e.date))
+            s.commit()
+        outcome = st.summarize_conversation(session_factory, client, conv_id, language=case.language)
+        back = {v: k for k, v in refs.items()}
+        with session_factory() as s:
+            calls = list(s.scalars(select(LlmCall).where(LlmCall.id.in_(outcome.llm_call_ids)))) if outcome.llm_call_ids else []
+            cost = sum((c.cost_usd for c in calls), Decimal(0))
+            raw = None
+            if calls:
+                final = max(calls, key=lambda c: c.id)
+                data = final.response_json
+                if data is None:  # a reused row points at the earlier ok call with the same request
+                    data = s.scalar(
+                        select(LlmCall.response_json).where(LlmCall.request_hash == final.request_hash, LlmCall.status == "ok")
+                        .order_by(LlmCall.id.desc()).limit(1)
+                    )
+                raw = _to_case_refs(data, back)
+            stored = None
+            if outcome.stored:
+                row = s.scalar(
+                    select(ConversationState).where(ConversationState.conversation_id == conv_id)
+                    .order_by(ConversationState.version.desc()).limit(1)
+                )
+                stored = _to_case_refs({k: v for k, v in row.state_json.items() if k not in ("sources", "process_state")}, back)
+        want = "created" if n == 0 else "updated"
+        out.append(StepRun(raw, stored, outcome.status, outcome.code, cost))
+        if outcome.status != want:
+            break
+    return out
+
+
+def run_cases(
+    session_factory: Callable[[], Session], client: LLMClient, cases: list[Case], *,
+    budget_usd: Decimal | None = None,
+) -> dict[str, Any]:
+    """Run and score every case; returns the record (R11): raw and stored outputs, scores, cost."""
+    spent = Decimal(0)
+    results, runs = [], []
+    for case in cases:
+        if budget_usd is not None and spent >= budget_usd:
+            results.append(case_result(case, [], not_run="budget"))
+            runs.append({"id": case.id, "steps": []})
+            continue
+        steps = run_case(session_factory, client, case)
+        spent += sum((s.cost_usd for s in steps), Decimal(0))
+        scores = []
+        for n, s in enumerate(steps):
+            if s.raw is None or s.stored is None:
+                break
+            scores.append(score_step(case, n, s.raw, s.stored))
+        not_run = None
+        if len(scores) < len(case.steps):
+            last = steps[-1] if steps else None
+            not_run = f"{last.outcome}:{last.code}" if last else "no steps"
+        results.append(case_result(case, scores, not_run=not_run))
+        runs.append({"id": case.id, "steps": [{"raw": s.raw, "stored": s.stored} for s in steps[: len(scores)]]})
+    model = client.provider.model_for("main") or "unknown"
+    record = {
+        "format": 1,
+        "prompt_version": st.STATE_PROMPT_VERSION,
+        "fingerprint": prompt_fingerprint(),
+        "provider": client.provider.name,
+        "model": model,
+        "cost_usd": str(spent),
+        "cases": results,
+        "outputs": runs,
+    }
+    record["totals"] = totals(results)
+    return record
+
+
+def rescore(record: dict[str, Any], cases: dict[str, Case]) -> list[str]:
+    """Score a record's outputs again with the current scorer and cases; return what differs (R13)."""
+    diffs = []
+    by_id = {c["id"]: c for c in record["cases"]}
+    for out in record["outputs"]:
+        case = cases.get(out["id"])
+        if case is None:
+            diffs.append(f"{out['id']}: no such case")
+            continue
+        old = by_id[out["id"]]
+        steps = [score_step(case, n, s["raw"], s["stored"]) for n, s in enumerate(out["steps"])]
+        new = case_result(case, steps, not_run=old.get("not_run"))
+        if new != old:
+            diffs.append(f"{out['id']}: scores differ from the record")
+    if totals(record["cases"]) != record["totals"]:
+        diffs.append("totals differ from the cases")
+    return diffs
+
+
+# --- baseline and regression (R12) ---------------------------------------------------------------
+
+def baseline_entry(record: dict[str, Any]) -> dict[str, Any]:
+    t = record["totals"]
+    return {"points": t["points"], "max": t["max"], "mandatory_failures": t["mandatory_failures"],
+            "false_agreed": t["false_agreed"]}
+
+
+def compare(totals_now: dict[str, Any], baseline: dict[str, Any]) -> list[str]:
+    """Reasons the result is a regression against the baseline entry (empty list = no regression)."""
+    reasons = []
+    if totals_now["mandatory_failures"]:
+        reasons.append(f"mandatory checks failed {totals_now['mandatory_failures']} time(s)")
+    if totals_now["false_agreed"]:
+        reasons.append(f"false agreements: {totals_now['false_agreed']} (must be 0)")
+    for k in ("issues", "status", "citation"):
+        drop = baseline["points"][k] - totals_now["points"][k]
+        if drop >= REGRESSION_DROP:
+            reasons.append(f"{k}: {totals_now['points'][k]} vs baseline {baseline['points'][k]} (-{drop})")
+    return reasons
+
+
+# --- prompt fingerprint (R14) --------------------------------------------------------------------
+
+def prompt_fingerprint() -> str:
+    """Hash of what decides the model's input: system prompts, schema and the user prompt layout."""
+    t = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
+    msg = st.render_message(Item(id=1, author_name="Alice Example", published_at=t, body_text="Body."), "en")
+    ev = [Event(kind="ietf.id_action", ref="draft-example-x-01", occurred_at=t)]
+    users = [
+        st.build_user_prompt(mode=mode, language="en", subject="Subject", messages=[msg], events=ev, previous=prev)
+        for mode, prev in (("initial", None), ("update", {"status_line": "s"}), ("continue", {"status_line": "s"}))
+    ]
+    payload = {
+        "system": {kind: st.system_prompt(kind) for kind in ["", *sorted(st.FRAGMENTS)]},
+        "schema": st.STATE_SCHEMA,
+        "user": users,
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def check_prompt_version(known: dict[str, str] | None = None) -> str | None:
+    """None when STATE_PROMPT_VERSION matches the fingerprint table, else what to do."""
+    known = KNOWN_FINGERPRINTS if known is None else known
+    fp, version = prompt_fingerprint(), st.STATE_PROMPT_VERSION
+    if version not in known:
+        return f"{version} is not in KNOWN_FINGERPRINTS: add {version!r}: {fp!r} (sounding/evalset.py)"
+    if known[version] != fp:
+        return (f"the prompt changed (fingerprint {fp}) but STATE_PROMPT_VERSION is still {version}: "
+                f"bump STATE_PROMPT_VERSION (sounding/state.py) and add the new version to KNOWN_FINGERPRINTS")
+    return None
+
+
+# --- CLI -----------------------------------------------------------------------------------------
+
+def _record_path(version: str, model: str) -> Path:
+    return RUNS_DIR / version / f"{re.sub(r'[^A-Za-z0-9._-]', '_', model)}.json"
+
+
+def _selected(ids: list[str] | None) -> list[Case]:
+    cases = load_cases()
+    if ids:
+        unknown = set(ids) - {c.id for c in cases}
+        if unknown:
+            raise SystemExit(f"unknown case: {sorted(unknown)[0]}")
+        cases = [c for c in cases if c.id in ids]
+    return cases
+
+
+def cmd_check(_args: argparse.Namespace) -> int:
+    cases = load_cases()
+    problem = check_prompt_version()
+    print(f"{len(cases)} cases ok; prompt {st.STATE_PROMPT_VERSION} fingerprint {prompt_fingerprint()}")
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
+    """Run the cases against the configured model (manual only; never in CI)."""
+    from sounding.cli import run_migrations
+    from sounding.config import Settings, get_settings
+    from sounding.db import dispose_engine, get_session_factory
+    from sounding.llm import build_provider
+
+    eval_url = os.environ.get("EVAL_DATABASE_URL", "").strip()
+    settings = Settings(database_url=eval_url or "postgresql+psycopg://unused@127.0.0.1:1/unused")
+    provider = provider or build_provider(settings)
+    if provider is None:
+        print("LLM_PROVIDER is none: nothing was sent. Set LLM_PROVIDER and LLM_API_KEY to run the evaluation.",
+              file=sys.stderr)
+        return 2
+    if not eval_url:
+        print("EVAL_DATABASE_URL is not set: point it at a throwaway PostgreSQL (see scripts/test.sh).", file=sys.stderr)
+        return 2
+    if args.budget_usd <= 0:
+        print("--budget-usd must be above 0", file=sys.stderr)
+        return 2
+    problem = check_prompt_version()
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    cases = _selected(args.case)
+    os.environ["DATABASE_URL"] = eval_url
+    get_settings.cache_clear()
+    dispose_engine()
+    run_migrations()
+    sf = get_session_factory()
+    with sf() as s:
+        if s.scalar(select(func.count()).select_from(Source)):
+            print("EVAL_DATABASE_URL is not empty: use a fresh throwaway database.", file=sys.stderr)
+            return 2
+    # A fresh database, so the "daily" budget is this run's budget (checked before every call).
+    client = LLMClient(provider, sf, tz=settings.tz, daily_budget_usd=args.budget_usd,
+                       default_max_tokens=settings.llm_max_output_tokens)
+    record = run_cases(sf, client, cases, budget_usd=args.budget_usd)
+    path = Path(args.out) if args.out else _record_path(record["prompt_version"], record["model"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    print(format_table(record))
+    print(f"cost: ${record['cost_usd']}  record: {path}")
+    return 0 if record["totals"]["failed_cases"] == 0 else 1
+
+
+def cmd_rescore(args: argparse.Namespace) -> int:
+    cases = {c.id: c for c in load_cases()}
+    paths = [Path(p) for p in args.records] or sorted(RUNS_DIR.glob("*/*.json"))
+    bad = 0
+    for p in paths:
+        diffs = rescore(json.loads(p.read_text(encoding="utf-8")), cases)
+        print(f"{p}: {'ok' if not diffs else '; '.join(diffs)}")
+        bad += bool(diffs)
+    return 1 if bad else 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    record = json.loads(Path(args.record).read_text(encoding="utf-8"))
+    base_path = Path(args.baseline)
+    baseline = json.loads(base_path.read_text(encoding="utf-8")) if base_path.exists() else {}
+    version = args.version or record["prompt_version"]
+    entry = baseline.get(version, {}).get(record["model"])
+    print(format_table(record))
+    if entry is None:
+        print(f"no baseline for ({version}, {record['model']}) in {base_path}; candidate entry:")
+        print(json.dumps(baseline_entry(record), indent=1, sort_keys=True))
+        return 2
+    reasons = compare(record["totals"], entry)
+    if reasons:
+        print("REGRESSION: " + "; ".join(reasons))
+        return 1
+    print(f"no regression against ({version}, {record['model']})")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m sounding.evalset", description="Evaluation set for 'where it stands'.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check", help="load every case and check the prompt version").set_defaults(func=cmd_check)
+    r = sub.add_parser("run", help="run the cases against the configured model (needs EVAL_DATABASE_URL)")
+    r.add_argument("--case", action="append", help="only this case (repeatable)")
+    r.add_argument("--budget-usd", type=Decimal, default=Decimal("2"), help="stop when this run has cost this much")
+    r.add_argument("--out", help="record path (default eval/runs/<prompt-version>/<model>.json)")
+    r.set_defaults(func=cmd_run)
+    rs = sub.add_parser("rescore", help="score records again and check the stored scores")
+    rs.add_argument("records", nargs="*")
+    rs.set_defaults(func=cmd_rescore)
+    c = sub.add_parser("compare", help="compare a record with the baseline")
+    c.add_argument("record")
+    c.add_argument("--baseline", default=str(BASELINE_PATH))
+    c.add_argument("--version", help="baseline prompt version to compare with (default: the record's)")
+    c.set_defaults(func=cmd_compare)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

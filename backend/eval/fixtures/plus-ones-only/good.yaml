@@ -1,0 +1,21 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: Several participants favour "not found" for unknown origins, but nothing has been decided.
+    issues:
+      - issue: Default treatment of routes from unknown origins in Section 4
+        positions:
+          - {stance: Use "not found" instead of "invalid", by: [Alice Example, Bob Sample, Carol Test, Frank Mock], refs: [a1, a2, a3, a4]}
+        status: leaning
+        evidence: Four participants support the change; no chair has ruled.
+        refs: [a2, a3, a4]
+      - issue: Moving the YANG module of Section 7 into a separate draft
+        positions:
+          - {stance: Splitting now is premature, by: [Erin Demo], refs: [a6]}
+        status: open
+        evidence: null
+        refs: [a5, a6]
+    agreed: []
+    open_questions: ["Will operators running strict mode object to the new default?", "Should the YANG module be split out?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5, a6]

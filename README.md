@@ -280,6 +280,22 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 - 進め方は [specs/agent-workflow.md](specs/agent-workflow.md)、リリースは [RELEASING.md](RELEASING.md)、変更履歴は [CHANGELOG.md](CHANGELOG.md)
 - 紹介サイト（`sounding.pathvector.dev`）はこのリポジトリの `site/` に置く予定
 
+### 「現在地」の評価セット（開発用）
+
+[specs/eval-set.md](specs/eval-set.md) の段 A。合成のスレッドと「正解の現在地」（`backend/eval/cases/`）を、LLM を使わない採点器で採点する。テスト（`scripts/test.sh`）は採点器の自己テスト（`backend/eval/fixtures/` の良い出力・悪い出力）と、`FakeProvider` で本番の経路を通す実行を含み、外部の LLM には接続しない。
+
+- **プロンプトを変えたら**（`prompts/`・`STATE_SCHEMA`・ユーザー側の組み立て）`state.py` の `STATE_PROMPT_VERSION` を上げ、`sounding/evalset.py` の `KNOWN_FINGERPRINTS` に新しい版数と指紋を足す。忘れるとテストが落ちる（指紋は `check` が出す）。
+- ケースを足すときは 1 ケース 1 ファイル。名前・draft 名（`draft-example-…`）・本文はすべて架空にし、アドレス・URL・Message-ID は書かない（読み込みで落ちる）。
+
+```bash
+cd backend
+uv run python -m sounding.evalset check              # 全ケースの読み込みと、版数・指紋の検査
+uv run python -m sounding.evalset rescore            # eval/runs/ の記録を今の採点器で採点し直す
+uv run python -m sounding.evalset compare <記録>     # ベースライン（eval/baseline.json）と比べて回帰を判定
+uv run python -m sounding.evalset run                # 実モデルで実行（手動のみ。LLM_PROVIDER=none なら何も送らずに止まる）
+```
+`run` は使い捨ての PostgreSQL（空のもの）を `EVAL_DATABASE_URL` で指定し、`--budget-usd`（既定 2）で止まる。結果は `eval/runs/<版数>/<モデル>.json`。
+
 ## ライセンス
 
 [MIT](LICENSE)

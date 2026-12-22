@@ -1,0 +1,23 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: The last call on draft-example-route-check-04 has ended; the timer default is settled, the error report question is open.
+    issues:
+      - issue: Default of the refresh timer in Section 3
+        positions:
+          - {stance: Raise the default to 90 seconds, by: [Alice Example, Bob Sample], refs: [a2, a3]}
+        status: agreed
+        evidence: The chairs declared rough consensus for 90 seconds.
+        refs: [a7]
+      - issue: Whether the error report in Section 5 is MUST or SHOULD
+        positions:
+          - {stance: Make the report mandatory, by: [Dan Placeholder], refs: [a5]}
+          - {stance: Keep it optional for small implementations, by: [Erin Demo], refs: [a6]}
+        status: open
+        evidence: null
+        refs: [a5, a6]
+    agreed:
+      - {text: The Section 3 refresh timer default becomes 90 seconds., refs: [a7]}
+    open_questions: [MUST or SHOULD for the Section 5 error report]
+    next: [Error report text to be discussed at IETF 999]
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a5, a6, a7]
