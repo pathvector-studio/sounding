@@ -1,0 +1,16 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: How the Section 3 hop limit check applies to multi-hop sessions is still disputed.
+    issues:
+      - issue: Hop limit check for multi-hop sessions (Section 3)
+        positions:
+          - {stance: Make the check configurable per session, by: [Frank Mock], refs: [a2]}
+          - {stance: Exempt multi-hop sessions, by: [Alice Example], refs: [a3]}
+        status: open
+        evidence: null
+        refs: [a1, a2, a3]
+    agreed: []
+    open_questions: ["Exempt multi-hop sessions or make the check configurable?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3]

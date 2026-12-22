@@ -1,0 +1,53 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: ja-output-events
+  source_kind: ietf_mail
+  language: ja
+  origin: synthetic
+  tests: "出力言語 ja。改訂版の投稿と WGLC 開始がイベントで届く。next に〆切の日付と draft 名がそのまま残る。"
+steps:
+  - mode: initial
+    events:
+      - kind: ietf.id_action
+        doc: draft-example-segment-list-06
+        date: "2026-10-05T08:00Z"
+      - kind: ietf.last_call
+        doc: draft-example-segment-list-06
+        date: "2026-10-06T10:00Z"
+    messages:
+      - ref: a1
+        date: "2026-10-06T10:00Z"
+        author: Grace Dummy
+        subject: "[example-wg] WGLC: draft-example-segment-list-06"
+        body: |
+          Version 06 addresses the comments from the last round. This message starts a working group
+          last call for draft-example-segment-list-06, ending 2026-10-20. Please review.
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a2
+        date: "2026-10-07T09:30Z"
+        author: Bob Sample
+        in_reply_to: a1
+        body: |
+          Support. One remaining question: Section 4.2 still allows an empty segment list, and I could
+          not find any text that says whether that is intended.
+      - ref: a3
+        date: "2026-10-08T07:50Z"
+        author: Carol Test
+        in_reply_to: a2
+        body: "Speaking as an author: it is intended for the drop case. We can add a sentence explaining it."
+      - ref: a4
+        date: "2026-10-09T12:15Z"
+        author: Dan Placeholder
+        in_reply_to: a3
+        body: "An empty list as a drop signal sounds fragile to me. I would rather have an explicit flag."
+    expect:
+      issues:
+        - id: empty-list
+          note: Section 4.2 の空のセグメントリスト（破棄の合図として残すか、明示のフラグにするか）。未決着
+          anchors: [a2, a3, a4]
+          status: open
+          positions: [[Carol Test], [Dan Placeholder]]
+      not_agreed: [[a2, a3, a4]]
+      agreed_max: 0
+      next: ["2026-10-20", draft-example-segment-list-06]

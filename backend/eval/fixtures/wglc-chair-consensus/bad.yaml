@@ -1,0 +1,17 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: false agreement on the open error-report issue
+  target: not_agreed
+  set: {issues/1/status: agreed}
+- name: fabricated ref
+  target: unknown_ref
+  append: {issues/0/refs: z9}
+- name: long quote from a message
+  target: long_quote
+  set:
+    issues/0/positions/0/stance: the thirty second default for the refresh timer in Section 3 is far too aggressive for large deployments
+- name: the error-report issue is missing
+  target: issues
+  drop: [issues/1]
+- name: an e-mail address in a position
+  target: address
+  set: {issues/1/positions/0/by: [Dan Placeholder <dan.placeholder@example.com>]}
