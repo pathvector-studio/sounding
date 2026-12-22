@@ -1,0 +1,66 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: adoption-no-consensus
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "採択の呼びかけに反対が残り、議長が「合意なし」と判断 → 決着（不採択）は agreed で議長のメッセージを引く。分割の論点は open。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-07-01T09:00Z"
+        author: Grace Dummy
+        subject: "[example-wg] Call for adoption: draft-example-fast-reroute-01"
+        body: |
+          This starts a call for adoption of draft-example-fast-reroute-01, ending 2026-07-15.
+          Please say whether you support adoption and why.
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a2
+        date: "2026-07-02T10:00Z"
+        author: Alice Example
+        in_reply_to: a1
+        body: "Support. We need a standard way to do this."
+      - ref: a3
+        date: "2026-07-03T08:15Z"
+        author: Bob Sample
+        in_reply_to: a1
+        body: |
+          Oppose. The mechanism overlaps with existing work, and the draft does not explain why that
+          work is insufficient for the use cases it lists in the introduction.
+      - ref: a4
+        date: "2026-07-05T11:40Z"
+        author: Erin Demo
+        in_reply_to: a1
+        body: "Oppose, for the same reasons as Bob. The draft should also be split into the encoding and the procedures."
+      - ref: a5
+        date: "2026-07-06T09:25Z"
+        author: Carol Test
+        in_reply_to: a4
+        body: "Speaking as an author: a split is possible, but I would like to hear from others first."
+      - ref: a6
+        date: "2026-07-16T09:00Z"
+        author: Grace Dummy
+        in_reply_to: a1
+        body: |
+          The adoption call has ended. The chairs find that there is no consensus to adopt
+          draft-example-fast-reroute-01 at this time. The authors are welcome to revise the draft to
+          address the overlap concerns and ask again.
+
+          Grace Dummy, for the example-wg chairs
+    expect:
+      issues:
+        - id: adoption
+          note: 採択するか。議長が「合意なし」で不採択と判断（決着）
+          anchors: [a1, a2, a3, a4, a6]
+          status: agreed
+          must_cite: [a6]
+          positions: [[Alice Example], [Bob Sample, Erin Demo]]
+        - id: split
+          note: encoding と procedures に分けるか。未決着
+          anchors: [a5]
+          status: open
+      not_agreed: [[a5]]
+      agreed_min: 1
+      next: []

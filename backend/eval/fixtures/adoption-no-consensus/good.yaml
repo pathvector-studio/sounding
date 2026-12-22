@@ -1,0 +1,23 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: The adoption call for draft-example-fast-reroute-01 ended without consensus to adopt.
+    issues:
+      - issue: Adopting draft-example-fast-reroute-01
+        positions:
+          - {stance: Support adoption, by: [Alice Example], refs: [a2]}
+          - {stance: Oppose because of overlap with existing work, by: [Bob Sample, Erin Demo], refs: [a3, a4]}
+        status: agreed
+        evidence: The chairs found no consensus to adopt; the document is not adopted.
+        refs: [a6]
+      - issue: Splitting the draft into encoding and procedures
+        positions:
+          - {stance: A split is possible, by: [Carol Test], refs: [a5]}
+        status: open
+        evidence: null
+        refs: [a4, a5]
+    agreed:
+      - {text: Not adopted for now; the authors may revise and ask again., refs: [a6]}
+    open_questions: ["Will the draft be split?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5, a6]

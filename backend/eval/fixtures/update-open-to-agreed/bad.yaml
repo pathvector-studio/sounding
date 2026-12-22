@@ -1,0 +1,27 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+# step: 1 is the update step.
+- name: the Section 8 question reported as agreed after the update
+  target: not_agreed
+  step: 1
+  set: {issues/1/status: agreed, issues/1/evidence: Nobody objected.}
+- name: key rotation reported as agreed before the chair decided
+  target: not_agreed
+  step: 0
+  set: {issues/0/status: agreed}
+- name: fabricated ref in the update
+  target: unknown_ref
+  step: 1
+  append: {issues/0/positions/0/refs: a6}
+- name: long quote from a new message
+  target: long_quote
+  step: 1
+  set:
+    changed_since_last: Reading the thread, the chairs see rough consensus for overlapping validity periods in Section 6. Authors, please update.
+- name: the Section 8 issue is dropped in the update
+  target: issues
+  step: 1
+  drop: [issues/1]
+- name: an e-mail address in changed_since_last
+  target: address
+  step: 1
+  set: {changed_since_last: "Key rotation in Section 6 is now agreed (reported by dan@example.com)."}

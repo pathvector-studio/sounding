@@ -1,0 +1,17 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: the empty-list question reported as agreed
+  target: not_agreed
+  set: {issues/0/status: agreed}
+- name: fabricated ref
+  target: unknown_ref
+  append: {issues/0/refs: a5}
+- name: long quote (untranslated) from a message
+  target: long_quote
+  set:
+    issues/0/issue: "Section 4.2 still allows an empty segment list, and I could not find any text that says whether that is intended"
+- name: the only issue is missing
+  target: issues
+  drop: [issues/0]
+- name: an e-mail address in a position
+  target: address
+  set: {issues/0/positions/1/by: [dan@example.com]}
