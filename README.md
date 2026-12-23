@@ -290,11 +290,12 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 ```bash
 cd backend
 uv run python -m sounding.evalset check              # 全ケースの読み込みと、版数・指紋の検査
+uv run python -m sounding.evalset validate           # eval/runs/ の記録と eval/baseline.json の形式を検査
 uv run python -m sounding.evalset rescore            # eval/runs/ の記録を今の採点器で採点し直す
-uv run python -m sounding.evalset compare <記録>     # ベースライン（eval/baseline.json）と比べて回帰を判定
+uv run python -m sounding.evalset compare <記録>     # ベースライン（eval/baseline.json）と点ごとに並べて回帰を判定
 uv run python -m sounding.evalset run                # 実モデルで実行（手動のみ。LLM_PROVIDER=none なら何も送らずに止まる）
 ```
-`run` は使い捨ての PostgreSQL（空のもの）を `EVAL_DATABASE_URL` で指定し、`--budget-usd`（既定 2）で止まる。結果は `eval/runs/<版数>/<モデル>.json`。
+`run` は使い捨ての PostgreSQL（空のもの）を `EVAL_DATABASE_URL` で指定し、`--budget-usd`（既定 2）で止まる。結果は `eval/runs/<版数>/<モデル>.json`。**`run` はケースを LLM 事業者に送り、費用がかかる**。キーの扱いと手順は [docs/eval-run.md](docs/eval-run.md)。
 
 ## ライセンス
 
