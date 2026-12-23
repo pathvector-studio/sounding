@@ -7,12 +7,13 @@ Development tool, not part of the ``python -m sounding`` CLI. Pieces:
   points on the stored state;
 * runner (R10): ``run_case`` / ``run_cases`` - puts a case into the database as items, a conversation
   and events, then calls the production ``summarize_conversation`` step by step;
-* records (R11-R13): ``rescore`` re-scores a record with the current scorer, ``compare`` judges a
-  regression against a baseline entry;
+* records (R11-R13): ``validate_record`` / ``validate_baseline`` check the file formats, ``rescore``
+  re-scores a record with the current scorer, ``compare`` judges a regression against a baseline
+  entry and ``compare_report`` lays the two side by side;
 * prompt fingerprint (R14): ``prompt_fingerprint`` / ``check_prompt_version``.
 
-``python -m sounding.evalset check | run | rescore | compare`` (``run`` stops without sending anything
-when ``LLM_PROVIDER=none``). Case refs (``a1``) are mapped to the production refs (``m<items.id>``) by
+``python -m sounding.evalset check | run | validate | rescore | compare`` (``run`` stops without sending
+anything when ``LLM_PROVIDER=none``; how to run it with a real model: ``docs/eval-run.md``). Case refs (``a1``) are mapped to the production refs (``m<items.id>``) by
 the runner and back again before scoring, so scores, fixtures and records only ever use case refs.
 """
 
@@ -51,6 +52,7 @@ STATUSES = ("agreed", "leaning", "open", "parked")
 MANDATORY = ("schema", "unknown_ref", "not_agreed", "address", "long_quote")
 POINTS = ("issues", "status", "citation", "positions", "next", "changed", "agreed_range")
 REGRESSION_DROP = 2  # R12: a drop of this many points or more in issues/status/citation is a regression
+JUDGED = ("issues", "status", "citation")  # R12: the points REGRESSION_DROP applies to
 QUOTE_WORDS = 15  # R7: the prompt allows quotes under 15 words
 
 # STATE_PROMPT_VERSION -> prompt_fingerprint(). Add a line when you bump the version (R14); keep old lines.
@@ -719,7 +721,7 @@ def run_cases(
         runs.append({"id": case.id, "steps": [{"raw": s.raw, "stored": s.stored} for s in steps[: len(scores)]]})
     model = client.provider.model_for("main") or "unknown"
     record = {
-        "format": 1,
+        "format": RECORD_FORMAT,
         "prompt_version": st.STATE_PROMPT_VERSION,
         "fingerprint": prompt_fingerprint(),
         "provider": client.provider.name,
@@ -766,14 +768,191 @@ def compare(totals_now: dict[str, Any], baseline: dict[str, Any]) -> list[str]:
         reasons.append(f"mandatory checks failed {totals_now['mandatory_failures']} time(s)")
     if totals_now["false_agreed"]:
         reasons.append(f"false agreements: {totals_now['false_agreed']} (must be 0)")
-    for k in ("issues", "status", "citation"):
+    for k in JUDGED:
         drop = baseline["points"][k] - totals_now["points"][k]
         if drop >= REGRESSION_DROP:
             reasons.append(f"{k}: {totals_now['points'][k]} vs baseline {baseline['points'][k]} (-{drop})")
     return reasons
 
 
-# --- prompt fingerprint (R14) --------------------------------------------------------------------
+# --- record and baseline format (R11, R12) -------------------------------------------------------
+# Checked before rescore / compare read a file, so a hand-edited or truncated record is reported by
+# path instead of failing with a KeyError. The shapes follow what run_cases / baseline_entry write;
+# the point names come from POINTS, so they follow the scorer.
+
+RECORD_FORMAT = 1
+
+_INT = {"type": "integer"}
+_COUNTS = {"type": "object", "properties": dict.fromkeys(POINTS, _INT), "required": list(POINTS),
+           "additionalProperties": False}
+_STEP_SCORE = {
+    "type": "object",
+    "properties": {
+        "mode": {"type": "string", "enum": ["initial", "update"]},
+        "failures": {"type": "array", "items": {"type": "string", "enum": list(MANDATORY)}},
+        "points": _COUNTS, "max": _COUNTS, "false_agreed": _INT, "extra_issues": _INT, "downgraded": _INT,
+    },
+    "required": ["mode", "failures", "points", "max", "false_agreed", "extra_issues", "downgraded"],
+    "additionalProperties": False,
+}
+_CASE_RESULT = {
+    "type": "object",
+    "properties": {"id": {"type": "string"}, "passed": {"type": "boolean"}, "not_run": {"type": ["string", "null"]},
+                   "steps": {"type": "array", "items": _STEP_SCORE}},
+    "required": ["id", "passed", "not_run", "steps"],
+    "additionalProperties": False,
+}
+_TOTALS_KEYS = ("cases", "failed_cases", "mandatory_failures", "false_agreed", "extra_issues", "downgraded")
+_TOTALS = {
+    "type": "object",
+    "properties": {**dict.fromkeys(_TOTALS_KEYS, _INT), "points": _COUNTS, "max": _COUNTS},
+    "required": [*_TOTALS_KEYS, "points", "max"],
+    "additionalProperties": False,
+}
+_OUTPUT = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        # raw: whatever the model returned (a schema mismatch is a score, not a format error)
+        "steps": {"type": "array", "items": {"type": "object", "properties": {"raw": {}, "stored": {"type": "object"}},
+                                             "required": ["raw", "stored"], "additionalProperties": False}},
+    },
+    "required": ["id", "steps"],
+    "additionalProperties": False,
+}
+RECORD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "format": _INT, "prompt_version": {"type": "string"}, "fingerprint": {"type": "string"},
+        "provider": {"type": "string"}, "model": {"type": "string"}, "cost_usd": {"type": "string"},
+        "cases": {"type": "array", "items": _CASE_RESULT}, "outputs": {"type": "array", "items": _OUTPUT},
+        "totals": _TOTALS,
+    },
+    "required": ["format", "prompt_version", "fingerprint", "provider", "model", "cost_usd", "cases", "outputs", "totals"],
+    "additionalProperties": False,
+}
+BASELINE_ENTRY_SCHEMA = {
+    "type": "object",
+    "properties": {"points": _COUNTS, "max": _COUNTS, "mandatory_failures": _INT, "false_agreed": _INT},
+    "required": ["points", "max", "mandatory_failures", "false_agreed"],
+    "additionalProperties": False,
+}
+
+
+def _count_problems(where: str, points: dict[str, int], mx: dict[str, int]) -> list[str]:
+    return [f"{where}: {k} is {points[k]} of {mx[k]}" for k in POINTS if not 0 <= points[k] <= mx[k]]
+
+
+def validate_record(record: Any, cases: dict[str, Case] | None = None, *, committed: bool = False) -> list[str]:
+    """Problems with a record file (empty list = valid). ``cases`` also checks it against the case set.
+
+    ``committed``: the record is meant for ``eval/runs/`` (a FakeProvider record must not go there).
+    Messages name fields and case ids, never output text.
+    """
+    try:
+        validate_schema(record, RECORD_SCHEMA)
+    except SchemaError as exc:
+        return [f"format: {exc}"]
+    problems = []
+    if record["format"] != RECORD_FORMAT:
+        problems.append(f"format: {record['format']} (this scorer reads format {RECORD_FORMAT})")
+    try:
+        if Decimal(record["cost_usd"]) < 0:
+            problems.append("cost_usd: negative")
+    except ArithmeticError:
+        problems.append("cost_usd: not a decimal number")
+    if committed and record["provider"] == "fake":
+        problems.append("provider: fake (a FakeProvider record is not a measurement; do not commit it)")
+    ids = [c["id"] for c in record["cases"]]
+    if len(set(ids)) != len(ids):
+        problems.append("cases: a case appears twice")
+    if [o["id"] for o in record["outputs"]] != ids:
+        problems.append("outputs: case ids differ from cases (same ids, same order)")
+    outputs = {o["id"]: o for o in record["outputs"]}
+    for c in record["cases"]:
+        where = f"case {c['id']}"
+        out = outputs.get(c["id"])
+        if out is not None and len(out["steps"]) != len(c["steps"]):
+            problems.append(f"{where}: {len(out['steps'])} outputs for {len(c['steps'])} scored steps")
+        for n, s in enumerate(c["steps"]):
+            problems += _count_problems(f"{where} steps[{n}]", s["points"], s["max"])
+            if len(set(s["failures"])) != len(s["failures"]):
+                problems.append(f"{where} steps[{n}]: a failure is listed twice")
+        failed = c["not_run"] is not None or any(s["failures"] for s in c["steps"])
+        case = (cases or {}).get(c["id"])
+        if cases is not None and case is None:
+            problems.append(f"{where}: no such case")
+        if case is not None:
+            failed = failed or len(c["steps"]) != len(case.steps)
+            if len(c["steps"]) > len(case.steps):
+                problems.append(f"{where}: {len(c['steps'])} steps scored, the case has {len(case.steps)}")
+            for n, (s, cs) in enumerate(zip(c["steps"], case.steps, strict=False)):
+                if s["mode"] != cs.mode:
+                    problems.append(f"{where} steps[{n}]: mode {s['mode']}, the case says {cs.mode}")
+        if c["passed"] == failed:
+            problems.append(f"{where}: passed is {c['passed']} but the steps say otherwise")
+    if totals(record["cases"]) != record["totals"]:
+        problems.append("totals: differ from the cases")
+    return problems
+
+
+def validate_baseline(baseline: Any) -> list[str]:
+    """Problems with ``eval/baseline.json``: {prompt version: {model: baseline_entry}} (empty list = valid)."""
+    if not isinstance(baseline, dict):
+        return ["baseline: expected {prompt version: {model: entry}}"]
+    problems = []
+    for version, models in baseline.items():
+        if not isinstance(models, dict):
+            problems.append(f"baseline {version}: expected {{model: entry}}")
+            continue
+        for model, entry in models.items():
+            where = f"baseline ({version}, {model})"
+            try:
+                validate_schema(entry, BASELINE_ENTRY_SCHEMA)
+            except SchemaError as exc:
+                problems.append(f"{where}: {exc}")
+                continue
+            problems += _count_problems(where, entry["points"], entry["max"])
+            if entry["mandatory_failures"] < 0 or entry["false_agreed"] < 0:
+                problems.append(f"{where}: negative count")
+    return problems
+
+
+def compare_report(record: dict[str, Any], entry: dict[str, Any], *, version: str) -> str:
+    """Side-by-side text of a record against a baseline entry, ending with the R12 verdict.
+
+    Only the verdict decides; the other rows are there to read (``compare`` is the rule).
+    """
+    t = record["totals"]
+    head = f"{'':<20} {'baseline':>9} {'now':>9} {'diff':>6}  rule"
+    lines = [
+        f"record:   {record['prompt_version']} / {record['model']} (fingerprint {record['fingerprint']}, "
+        f"provider {record['provider']}, cost ${record['cost_usd']})",
+        f"baseline: {version} / {record['model']}",
+        "", head, "-" * len(head),
+    ]
+    for k in POINTS:
+        b, n = entry["points"][k], t["points"][k]
+        was, now = f"{b}/{entry['max'][k]}", f"{n}/{t['max'][k]}"
+        rule = f"regression at -{REGRESSION_DROP} or more" if k in JUDGED else "not judged"
+        lines.append(f"{k:<20} {was:>9} {now:>9} {n - b:>+6}  {rule}")
+    for k in ("mandatory_failures", "false_agreed"):
+        lines.append(f"{k:<20} {entry[k]:>9} {t[k]:>9} {t[k] - entry[k]:>+6}  must be 0")
+    if entry["max"] != t["max"]:
+        changed = [k for k in POINTS if entry["max"][k] != t["max"][k]]
+        lines.append(f"note: the maximum differs for {', '.join(changed)} (cases or expectations changed, "
+                     "or cases were not run): the numbers are not like for like")
+    failed = [(c["id"], c["not_run"] or ",".join(sorted({f for s in c["steps"] for f in s["failures"]})))
+              for c in record["cases"] if not c["passed"]]
+    if failed:
+        lines.append("failed cases: " + "; ".join(f"{i} ({why})" for i, why in failed))
+    reasons = compare(t, entry)
+    lines.append("")
+    lines.append("REGRESSION: " + "; ".join(reasons) if reasons else f"no regression against ({version}, {record['model']})")
+    return "\n".join(lines)
+
+
+# --- prompt fingerprint (R14)--------------------------------------------------------------------
 
 def prompt_fingerprint() -> str:
     """Hash of what decides the model's input: system prompts, schema and the user prompt layout."""
@@ -876,21 +1055,65 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     return 0 if record["totals"]["failed_cases"] == 0 else 1
 
 
+def _read_json(path: Path) -> tuple[Any, str | None]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), None
+    except (OSError, ValueError) as exc:
+        return None, f"{path}: cannot read ({type(exc).__name__})"
+
+
+def _committed(path: Path) -> bool:
+    return path.resolve().is_relative_to(RUNS_DIR.resolve())
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    """Check the format of records and of the baseline (no scoring; ``rescore`` re-scores)."""
+    cases = {c.id: c for c in load_cases()}
+    paths = [Path(p) for p in args.records] or sorted(RUNS_DIR.glob("*/*.json"))
+    bad = 0
+    for p in paths:
+        record, err = _read_json(p)
+        problems = [err] if err else validate_record(record, cases, committed=_committed(p))
+        if not problems and _committed(p) and record["prompt_version"] != p.parent.name:
+            problems = [f"prompt_version {record['prompt_version']} but the directory is {p.parent.name}"]
+        print(f"{p}: {'ok' if not problems else '; '.join(problems)}")
+        bad += bool(problems)
+    base_path = Path(args.baseline)
+    if base_path.exists():
+        baseline, err = _read_json(base_path)
+        problems = [err] if err else validate_baseline(baseline)
+        print(f"{base_path}: {'ok' if not problems else '; '.join(problems)}")
+        bad += bool(problems)
+    else:
+        print(f"{base_path}: none yet")
+    return 1 if bad else 0
+
+
 def cmd_rescore(args: argparse.Namespace) -> int:
     cases = {c.id: c for c in load_cases()}
     paths = [Path(p) for p in args.records] or sorted(RUNS_DIR.glob("*/*.json"))
     bad = 0
     for p in paths:
-        diffs = rescore(json.loads(p.read_text(encoding="utf-8")), cases)
+        record, err = _read_json(p)
+        problems = [err] if err else validate_record(record, cases)
+        diffs = problems or rescore(record, cases)
         print(f"{p}: {'ok' if not diffs else '; '.join(diffs)}")
         bad += bool(diffs)
     return 1 if bad else 0
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
-    record = json.loads(Path(args.record).read_text(encoding="utf-8"))
+    """Exit 0: no regression, 1: regression, 2: cannot compare (no baseline entry, invalid file)."""
+    record, err = _read_json(Path(args.record))
+    problems = [err] if err else validate_record(record)
     base_path = Path(args.baseline)
-    baseline = json.loads(base_path.read_text(encoding="utf-8")) if base_path.exists() else {}
+    baseline: Any = {}
+    if base_path.exists():
+        baseline, err = _read_json(base_path)
+        problems += [err] if err else validate_baseline(baseline)
+    if problems:
+        print("cannot compare: " + "; ".join(problems), file=sys.stderr)
+        return 2
     version = args.version or record["prompt_version"]
     entry = baseline.get(version, {}).get(record["model"])
     print(format_table(record))
@@ -898,12 +1121,12 @@ def cmd_compare(args: argparse.Namespace) -> int:
         print(f"no baseline for ({version}, {record['model']}) in {base_path}; candidate entry:")
         print(json.dumps(baseline_entry(record), indent=1, sort_keys=True))
         return 2
-    reasons = compare(record["totals"], entry)
-    if reasons:
-        print("REGRESSION: " + "; ".join(reasons))
-        return 1
-    print(f"no regression against ({version}, {record['model']})")
-    return 0
+    report = compare_report(record, entry, version=version)
+    print()
+    print(report)
+    if args.report:
+        Path(args.report).write_text(report + "\n", encoding="utf-8")
+    return 1 if compare(record["totals"], entry) else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -915,6 +1138,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--budget-usd", type=Decimal, default=Decimal("2"), help="stop when this run has cost this much")
     r.add_argument("--out", help="record path (default eval/runs/<prompt-version>/<model>.json)")
     r.set_defaults(func=cmd_run)
+    v = sub.add_parser("validate", help="check the format of records and of the baseline")
+    v.add_argument("records", nargs="*")
+    v.add_argument("--baseline", default=str(BASELINE_PATH))
+    v.set_defaults(func=cmd_validate)
     rs = sub.add_parser("rescore", help="score records again and check the stored scores")
     rs.add_argument("records", nargs="*")
     rs.set_defaults(func=cmd_rescore)
@@ -922,6 +1149,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("record")
     c.add_argument("--baseline", default=str(BASELINE_PATH))
     c.add_argument("--version", help="baseline prompt version to compare with (default: the record's)")
+    c.add_argument("--report", help="also write the comparison report to this file")
     c.set_defaults(func=cmd_compare)
     return p
 
