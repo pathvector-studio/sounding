@@ -382,8 +382,109 @@ def test_runner_stops_at_the_budget(session):
 def test_committed_records_rescore_to_their_points():
     for path in sorted(ev.RUNS_DIR.glob("*/*.json")):
         record = json.loads(path.read_text(encoding="utf-8"))
+        assert ev.validate_record(record, CASES, committed=True) == [], path
         assert ev.rescore(record, CASES) == [], path
         assert record["format"] == 1 and record["prompt_version"] == path.parent.name
+    if ev.BASELINE_PATH.exists():
+        assert ev.validate_baseline(json.loads(ev.BASELINE_PATH.read_text(encoding="utf-8"))) == []
+    assert ev.main(["validate"]) == 0
+
+
+# --- record and baseline format, comparison report (stage B preparation) ----------------------------
+
+def fixture_record(outputs_for=None):
+    """A record built from fixture outputs without the database (scores as run_cases would write them)."""
+    outputs_for = outputs_for or (lambda c: ev.load_fixtures(c.id)[0])
+    results, runs = [], []
+    for case in CASES.values():
+        outs = outputs_for(case)
+        results.append(ev.case_result(case, [ev.score_step(case, n, o) for n, o in enumerate(outs)]))
+        runs.append({"id": case.id, "steps": [
+            {"raw": o, "stored": ev.stored_from_raw(o, {m.ref for m in case.messages_through(n)}, case.steps[n].mode)}
+            for n, o in enumerate(outs)]})
+    record = {"format": 1, "prompt_version": st.STATE_PROMPT_VERSION, "fingerprint": ev.prompt_fingerprint(),
+              "provider": "fake", "model": "claude-opus-5-5", "cost_usd": "0.5", "cases": results, "outputs": runs}
+    record["totals"] = ev.totals(results)
+    return record
+
+
+def test_a_fixture_record_is_valid_and_rescores():
+    record = fixture_record()
+    assert ev.validate_record(record, CASES) == []
+    assert ev.rescore(record, CASES) == []
+    assert ev.validate_record(record, CASES, committed=True) == [
+        "provider: fake (a FakeProvider record is not a measurement; do not commit it)"]
+
+
+@pytest.mark.parametrize("mutate, expected", [
+    (lambda r: r.pop("totals"), "format: $.totals: required"),
+    (lambda r: r.__setitem__("secret_note", 1), "format: $.secret_note: not allowed"),
+    (lambda r: r["cases"][0]["steps"][0]["points"].pop("issues"), "points.issues: required"),
+    (lambda r: r["cases"][0]["steps"][0]["failures"].append("style"), "failures[0]: not in enum"),
+    (lambda r: r["cases"][0].__setitem__("passed", "yes"), "passed: expected boolean"),
+    (lambda r: r["outputs"][0]["steps"][0].__setitem__("stored", None), "stored: expected object"),
+    (lambda r: r.__setitem__("format", 2), "this scorer reads format 1"),
+    (lambda r: r.__setitem__("cost_usd", "a lot"), "cost_usd: not a decimal number"),
+    (lambda r: r.__setitem__("cost_usd", "-1"), "cost_usd: negative"),
+    (lambda r: r["outputs"].reverse(), "outputs: case ids differ"),
+    (lambda r: r["outputs"][0]["steps"].pop(), "outputs for"),
+    (lambda r: r["cases"][0].__setitem__("passed", False), "passed is False"),
+    (lambda r: r["cases"][0]["steps"][0]["points"].__setitem__("issues", 99), "issues is 99 of"),
+    (lambda r: r["cases"][0]["steps"][0].__setitem__("mode", "update"), "mode update, the case says initial"),
+    (lambda r: r["cases"][0]["steps"][0]["failures"].extend(["address", "address"]), "listed twice"),
+    (lambda r: r["totals"].__setitem__("false_agreed", 3), "totals: differ"),
+    (lambda r: (r["cases"][0].__setitem__("id", "no-such-case"), r["outputs"][0].__setitem__("id", "no-such-case")),
+     "no such case"),
+])
+def test_validate_record_rejects(mutate, expected):
+    record = fixture_record()
+    mutate(record)
+    problems = ev.validate_record(record, CASES)
+    assert any(expected in p for p in problems), problems
+
+
+def test_validate_record_does_not_echo_output_text():
+    record = fixture_record()
+    record["outputs"][0]["steps"][0]["stored"] = "Sentinel text from the model"
+    (problem,) = ev.validate_record(record, CASES)
+    assert "Sentinel" not in problem and "stored" in problem
+
+
+def test_validate_baseline():
+    entry = ev.baseline_entry(fixture_record())
+    assert ev.validate_baseline({}) == []
+    assert ev.validate_baseline({"state-v1": {"claude-opus-5-5": entry}}) == []
+    assert ev.validate_baseline([]) and ev.validate_baseline({"state-v1": []})
+    for mutate, expected in [
+        (lambda e: e.pop("max"), "max: required"),
+        (lambda e: e["points"].__setitem__("status", e["max"]["status"] + 1), "status is"),
+        (lambda e: e.__setitem__("false_agreed", -1), "negative count"),
+        (lambda e: e.__setitem__("cases", 8), "cases: not allowed"),
+    ]:
+        bad = copy.deepcopy(entry)
+        mutate(bad)
+        problems = ev.validate_baseline({"state-v1": {"m": bad}})
+        assert any(expected in p for p in problems), (expected, problems)
+
+
+def test_compare_report_lays_out_every_point_and_the_verdict():
+    record = fixture_record()
+    entry = ev.baseline_entry(record)
+    report = ev.compare_report(record, entry, version=st.STATE_PROMPT_VERSION)
+    for k in (*ev.POINTS, "mandatory_failures", "false_agreed"):
+        assert re.search(rf"^{k} ", report, re.M), k
+    assert report.splitlines()[-1].startswith("no regression") and "not like for like" not in report
+    # a worse record: false agreements everywhere
+    bad = {c.id: next(b for b in ev.load_fixtures(c.id)[1] if b["target"] == "not_agreed") for c in CASES.values()}
+    worse = fixture_record(lambda c: bad[c.id]["outputs"])
+    report = ev.compare_report(worse, entry, version=st.STATE_PROMPT_VERSION)
+    assert report.splitlines()[-1].startswith("REGRESSION: mandatory checks failed")
+    assert "failed cases: " in report and "(not_agreed)" in report
+    # fewer cases than the baseline: the maximum differs and the report says so
+    partial = fixture_record()
+    partial["cases"], partial["outputs"] = partial["cases"][:2], partial["outputs"][:2]
+    partial["totals"] = ev.totals(partial["cases"])
+    assert "not like for like" in ev.compare_report(partial, entry, version=st.STATE_PROMPT_VERSION)
 
 
 # --- CLI -----------------------------------------------------------------------------------------
@@ -449,6 +550,70 @@ def test_cli_run_writes_a_record_and_compare_judges_it(session, monkeypatch, tmp
     assert ev.main(["compare", str(out), "--baseline", str(baseline)]) == 0
     higher = copy.deepcopy(entry)
     higher["points"]["status"] += 2
+    higher["max"]["status"] += 2  # a valid baseline has points <= max
     baseline.write_text(json.dumps({record["prompt_version"]: {record["model"]: higher}}), encoding="utf-8")
     assert ev.main(["compare", str(out), "--baseline", str(baseline)]) == 1
     assert "REGRESSION" in capsys.readouterr().out
+
+
+def test_dry_run_from_record_to_comparison_report(session, monkeypatch, tmp_path, capsys):
+    """Stage B rehearsal without a key: run every case through FakeProvider, check the record file,
+    re-score it, compare it with a baseline made from it, then a worse run is reported as a regression."""
+    from sounding.config import get_settings
+
+    url = get_settings().database_url.get_secret_value()
+    monkeypatch.setenv("EVAL_DATABASE_URL", url)
+    monkeypatch.setenv("DATABASE_URL", url)
+    cases = list(CASES.values())
+    good = {c.id: ev.load_fixtures(c.id)[0] for c in cases}
+    fake = FakeProvider(Responder(cases, lambda c: good[c.id]))
+    record_path = tmp_path / "runs" / st.STATE_PROMPT_VERSION / "claude-opus-5-5.json"
+    assert ev.cmd_run(ev.build_parser().parse_args(["run", "--out", str(record_path)]), provider=fake) == 0
+    assert fake.calls == sum(len(c.steps) for c in cases)
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert ev.validate_record(record, CASES) == [] and record["provider"] == "fake"
+    baseline = tmp_path / "baseline.json"
+    assert ev.main(["validate", str(record_path), "--baseline", str(baseline)]) == 0
+    assert ev.main(["rescore", str(record_path)]) == 0
+    capsys.readouterr()
+
+    # no baseline yet: the candidate entry is printed; written by hand it is a valid baseline
+    assert ev.main(["compare", str(record_path), "--baseline", str(baseline)]) == 2
+    out = capsys.readouterr().out
+    candidate = json.loads(out[out.index("candidate entry:") + len("candidate entry:"):])
+    assert candidate == ev.baseline_entry(record)
+    baseline.write_text(json.dumps({record["prompt_version"]: {record["model"]: candidate}}), encoding="utf-8")
+    assert ev.main(["validate", str(record_path), "--baseline", str(baseline)]) == 0
+    report = tmp_path / "report.txt"
+    assert ev.main(["compare", str(record_path), "--baseline", str(baseline), "--report", str(report)]) == 0
+    assert report.read_text(encoding="utf-8").rstrip().endswith(f"no regression against ({st.STATE_PROMPT_VERSION}, claude-opus-5-5)")
+
+    # a second run that answers with false agreements (acceptance 7, rehearsed): a regression
+    # (run_cases directly: cmd_run refuses the database the first run filled)
+    bad = {c.id: next(b for b in ev.load_fixtures(c.id)[1] if b["target"] == "not_agreed") for c in cases}
+    _, client = fake_client(get_session_factory(), Responder(cases, lambda c: bad[c.id]["outputs"]))
+    worse = ev.run_cases(get_session_factory(), client, cases)
+    assert worse["totals"]["failed_cases"] == len(cases)
+    worse_path = tmp_path / "worse.json"
+    worse_path.write_text(json.dumps(worse), encoding="utf-8")
+    assert ev.main(["validate", str(worse_path), "--baseline", str(baseline)]) == 0
+    assert ev.main(["compare", str(worse_path), "--baseline", str(baseline), "--report", str(report)]) == 1
+    text = report.read_text(encoding="utf-8")
+    assert "REGRESSION: mandatory checks failed" in text and "false agreements" in text
+
+
+def test_compare_refuses_invalid_files(tmp_path, capsys):
+    record = fixture_record()
+    path = tmp_path / "r.json"
+    broken = copy.deepcopy(record)
+    del broken["totals"]
+    path.write_text(json.dumps(broken), encoding="utf-8")
+    assert ev.main(["compare", str(path), "--baseline", str(tmp_path / "none.json")]) == 2
+    assert "cannot compare" in capsys.readouterr().err
+    path.write_text(json.dumps(record), encoding="utf-8")
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text("{not json", encoding="utf-8")
+    assert ev.main(["compare", str(path), "--baseline", str(baseline)]) == 2
+    assert "cannot read" in capsys.readouterr().err
+    assert ev.main(["validate", str(path), "--baseline", str(baseline)]) == 1
+    assert ev.main(["rescore", str(tmp_path / "missing.json")]) == 1
