@@ -379,9 +379,92 @@ def test_openai_request_shape_usage_and_unknown_model_price(sf, caplog):
     assert body["model"] == "gpt-main" and body["max_completion_tokens"] == 500
     assert body["messages"] == [{"role": "system", "content": "SYS"}, {"role": "user", "content": "USER"}]
     assert body["response_format"] == {"type": "json_schema", "json_schema": {"name": "result", "schema": SCHEMA, "strict": True}}
+    assert set(body) == {"model", "messages", "response_format", "max_completion_tokens"}  # nothing else
     assert r.usage == Usage(input_tokens=600, output_tokens=200, cache_read_tokens=400)
     assert r.cost_usd == estimate_cost("openai", "gpt-main", r.usage) > 0
     assert any("gpt-main" in rec.getMessage() for rec in caplog.records)
+
+
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+
+def test_gemini_compat_request_shape(sf):
+    """Gemini's OpenAI-compatible endpoint: same body, but ``max_tokens`` (it documents no
+    ``max_completion_tokens``). Only model, messages, response_format and the limit are sent."""
+    seen = []
+
+    def handler(request):
+        seen.append((request, json.loads(request.content)))
+        return httpx2.Response(200, json=_openai_body(json.dumps(GOOD)))
+
+    p = _provider("openai", handler, base_url=GEMINI_BASE, models={"main": "gemini-4-hydrogen", "cheap": ""})
+    r = client(p, sf).complete(**CALL)
+    request, body = seen[0]
+    assert str(request.url) == GEMINI_BASE + "chat/completions"
+    assert body == {
+        "model": "gemini-4-hydrogen",
+        "messages": [{"role": "system", "content": "SYS"}, {"role": "user", "content": "USER"}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "result", "schema": SCHEMA, "strict": True}},
+        "max_tokens": 500,
+    }
+    assert r.data == GOOD
+
+
+@pytest.mark.parametrize("base", [None, "https://llm.example.com/v1", "https://generativelanguage.googleapis.com.example.com/v1"])
+def test_other_servers_keep_max_completion_tokens(base):
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx2.Response(200, json=_openai_body(json.dumps(GOOD)))
+
+    p = _provider("openai", handler, **({"base_url": base} if base else {}))
+    p.complete_json(purpose="x", tier="main", system="s", user="u", schema=SCHEMA, max_tokens=10)
+    assert seen[0]["max_completion_tokens"] == 10 and "max_tokens" not in seen[0]
+
+
+def test_unknown_model_is_priced_at_the_highest_known_and_the_budget_stops_it(sf):
+    """A model with no price (gemini-4-hydrogen) is never free: it costs the dearest known prices,
+    so the budget is reached and the next call is refused before anything is sent."""
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        usage = {"prompt_tokens": 100_000, "completion_tokens": 10_000, "total_tokens": 110_000}
+        return httpx2.Response(200, json=_openai_body(json.dumps(GOOD), usage=usage))
+
+    p = _provider("openai", handler, base_url=GEMINI_BASE, models={"main": "gemini-4-hydrogen", "cheap": ""})
+    top = max(pricing.PRICES.values(), key=lambda x: x.input)
+    assert pricing.price_for("openai", "gemini-4-hydrogen") == pricing.Price("openai", top.input, top.output, top.cache_write, top.cache_read)
+    c = client(p, sf, budget="0.50")
+    r = c.complete(**CALL)
+    assert r.cost_usd == Decimal("0.600000") > 0  # 100k x $4 + 10k x $20 per 1M
+    with pytest.raises(LLMError, match="budget_exceeded"):
+        c.complete(**{**CALL, "user": "other"})
+    assert len(calls) == 1
+
+
+def test_missing_usage_charges_the_upper_bound(sf, caplog):
+    """A compatible server that omits ``usage`` must not make calls free (the budget would never
+    be reached): every input byte counts as a token and the whole output limit is charged."""
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        body = _openai_body(json.dumps(GOOD))
+        del body["usage"]
+        return httpx2.Response(200, json=body)
+
+    p = _provider("openai", handler, base_url=GEMINI_BASE, models={"main": "gemini-4-hydrogen", "cheap": ""})
+    c = client(p, sf, budget="0.01")
+    with caplog.at_level(logging.WARNING):
+        r = c.complete(**{**CALL, "user": "会話"})  # 6 bytes in UTF-8
+    assert r.usage == Usage(input_tokens=3 + 6, output_tokens=500)
+    assert r.cost_usd == estimate_cost("openai", "gemini-4-hydrogen", r.usage) > 0
+    assert any("no usage" in rec.getMessage() for rec in caplog.records)
+    with pytest.raises(LLMError, match="budget_exceeded"):
+        c.complete(**{**CALL, "user": "other"})
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(

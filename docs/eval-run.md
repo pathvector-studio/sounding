@@ -60,6 +60,23 @@ uv run python -m sounding.evalset compare eval/runs/<版数>/<モデル>.json --
 - 回りきらなかったケースは `not_run`（`budget`、`rate_limited`、`failed:<コード>` など）として記録に残る。コードが `config_error` ならキー・モデル名の設定を見直す。一部のケースしか回っていない記録はベースラインにしない（`compare` が「not like for like」と注記する）。
 - 手で DB を立てる場合（スクリプトを使わない）は、空の PostgreSQL を `EVAL_DATABASE_URL` に渡して `uv run python -m sounding.evalset run …`。
 
+## 例：Gemini の無料枠で回す（OpenAI 互換エンドポイント）
+Gemini API の OpenAI 互換エンドポイントは `LLM_PROVIDER=openai` で使える。環境ファイル（`~/.config/sounding/eval.env`、権限 600）の例：
+
+```bash
+LLM_PROVIDER=openai
+LLM_API_KEY=<Google AI Studio のキー>
+LLM_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL_MAIN=gemini-4-hydrogen
+```
+
+- **無料枠では、送った入力と出力を Google が製品の改善に使い、人が読むこともある**（[Gemini API の利用規約](https://ai.google.dev/gemini-api/terms)の Unpaid Services）。送ってよいのはリポジトリの合成ケース（`backend/eval/cases/`）だけ。本番の DB やメール、手元のメモを流さない。同じ設定で worker（`sounding summarize`）を動かさない。
+- 送るのは `model`・`messages`・`response_format`（`json_schema`、`strict: true`）・`max_tokens` だけ。このホストのときだけ `max_completion_tokens` の代わりに `max_tokens` を送る（互換レイヤーの文書に `max_completion_tokens` がないため）。ほかの OpenAI 互換サーバーは今までどおり。`tests/test_llm.py` のモック HTTP のテストがこの形を固定している。
+- 単価表に Gemini のモデルはないので、費用は**表のいちばん高い単価（今は `claude-opus-5-5`）で見積もる**（ログに `no price for model` の警告が 1 回出る）。無料枠なら実際の請求は 0 だが、表示される費用は多めで、`--budget-usd` はこの見積もりで止める。0 と数えて無制限に呼ぶことはない。見込みは $1 前後から変わらない。
+- サーバーが `usage` を返さなかった呼び出しは、入力を UTF-8 のバイト数・出力を `LLM_MAX_OUTPUT_TOKENS` 全部として数える（警告 `returned no usage`）。既定の 16000 だと 1 回で約 $0.33 になり、`--budget-usd 2` では途中で `not_run: budget` になりうる。そうなったら記録をベースラインにせず、`--budget-usd` を上げるか `LLM_MAX_OUTPUT_TOKENS` を下げて回し直す。
+- 無料枠はレート制限が厳しい。`rate_limited` で止まったら `--pause-seconds 20`〜`30` を付ける。
+- `400` で落ちたら、互換レイヤーが受け付けないフィールドがある。記録の `failed:http_400` を添えて報告する（このリポジトリでは実モデルで確かめていない）。
+
 ## 結果とベースラインの置き場所
 | もの | 場所 | 誰が書くか | コミット |
 |---|---|---|---|

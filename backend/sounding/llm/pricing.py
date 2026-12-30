@@ -4,6 +4,8 @@ Only models we know the prices of are listed. An unknown model is estimated with
 expensive prices of the same provider in the table (or of the whole table if the provider has
 none), and a warning is logged once per model. OpenAI has no entries on purpose: model names
 change fast, so its calls are always estimated at the highest known prices until someone adds one.
+The same holds for any model behind an OpenAI-compatible server (e.g. Gemini): it is never free,
+so a budget always runs out; free-tier calls are over-counted, not under-counted.
 """
 
 from __future__ import annotations
