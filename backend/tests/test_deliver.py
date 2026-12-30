@@ -634,6 +634,92 @@ def test_cli_deliver_manual_resend(session, sf, cli_env, monkeypatch, capsys):
         main(["deliver"])
 
 
+class LocalReceiver:
+    """A real HTTP server on 127.0.0.1 that records each POST and answers from ``statuses`` (the last repeats)."""
+
+    def __init__(self, *statuses: int) -> None:
+        import http.server
+
+        self.statuses = list(statuses) or [204]
+        self.posts: list[dict] = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                outer.posts.append({"path": self.path, "type": self.headers.get("Content-Type"), "json": json.loads(raw)})
+                code = outer.statuses.pop(0) if len(outer.statuses) > 1 else outer.statuses[0]
+                self.send_response(code)
+                if code in (301, 302, 307, 308):
+                    self.send_header("Location", f"http://127.0.0.1:{outer.port}/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}/hook/ZZLOCALTOKEN-77c1"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def receiver(cli_env, monkeypatch):
+    """Points WEBHOOK_URL at a LocalReceiver; real httpx transport (no MockTransport), no proxy."""
+    srv = LocalReceiver(500, 302, 204)
+    monkeypatch.setattr(deliver, "HTTP_TRANSPORT", None)
+    monkeypatch.setenv("WEBHOOK_URL", srv.url)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    get_settings.cache_clear()
+    yield srv
+    srv.close()
+
+
+def test_real_webhook_to_a_local_receiver_lands_once_and_reruns_send_nothing(session, sf, receiver, capsys):
+    """STATUS / spec phase 3 acceptance 6, automated: `digest --once` over real HTTP; failures are recorded,
+    a redirect is not followed, it lands exactly once, and further runs (digest and deliver) send nothing."""
+    assert main(["digest", "--once"]) == 0  # receiver answers 500
+    out = capsys.readouterr().out
+    assert "delivery: webhook=failed(http_500)" in out and len(receiver.posts) == 1
+    assert main(["digest", "--once"]) == 0  # same period, rebuilt in place, retried: 302 is not followed
+    assert "webhook=failed(http_302)" in capsys.readouterr().out and len(receiver.posts) == 2
+    assert all(p["path"] == "/hook/ZZLOCALTOKEN-77c1" for p in receiver.posts)
+    assert main(["digest", "--once"]) == 0  # the automatic limit (2 attempts) is reached: nothing is sent
+    assert "webhook=gave_up(http_302)" in capsys.readouterr().out and len(receiver.posts) == 2
+
+    assert main(["deliver", "--digest", "1"]) == 0  # a person resends; it lands (204)
+    out = capsys.readouterr().out
+    assert "delivery: webhook=sent" in out and len(receiver.posts) == 3
+    got = receiver.posts[-1]
+    assert got["type"] == "application/json" and set(got["json"]) == {"content", "text"}  # generic host: both keys
+    assert got["json"]["content"] == got["json"]["text"] and got["json"]["content"].endswith("https://digest.example.com/digests/1")
+    r = rows(session)[(1, "webhook")]
+    assert (r.status, r.error) == ("sent", None)
+
+    # idempotency: nothing more reaches the receiver
+    assert main(["digest", "--once"]) == 0
+    assert "webhook=already_sent" in capsys.readouterr().out
+    assert main(["deliver", "--digest", "1"]) == 0
+    assert "webhook=already_sent" in capsys.readouterr().out
+    assert len(receiver.posts) == 3 and rows(session)[(1, "webhook")].attempts == r.attempts
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "delivery webhook: sent digest=1" in out and "ZZLOCALTOKEN" not in out
+
+
+def test_real_webhook_unreachable_receiver_is_connect_error(session, sf, receiver, capsys):
+    receiver.close()  # nothing listens on the port any more
+    assert main(["digest", "--once"]) == 0
+    out = capsys.readouterr().out
+    assert "delivery: webhook=failed(connect_error)" in out and "ZZLOCALTOKEN" not in out
+
+
 def test_cli_status_shows_delivery_state_without_secrets(session, sf):
     s = cfg(delivery_channels="web,email,webhook,atom")
     d = mkdigest(session)

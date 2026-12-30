@@ -86,7 +86,7 @@
 5. **紹介サイト**：`site/`、`RELEASING.md` に Cloudflare Pages の手順（R5）。受け入れ基準 7。**`site/` を変えるのでマージは利用者の承認**。
 
 ## 実装後の追記（2026-11-12）
-- 5 つの PR（#23〜#27）で実装した。受け入れ基準 1〜4・6〜8 は確認済み。**5（Tailscale）は未確認**（利用者の tailnet と認証キーが要る）。
+- 5 つの PR（#23〜#27）で実装した。受け入れ基準 1〜4・6〜8 は確認済み。**5（Tailscale）は未確認**（利用者の tailnet と認証キーが要る。手順は `docs/manual-checks.md`）。
 - **サイトの公開のしかたを biblioflow のサイトと揃えた**（利用者の指示、2026-11-12）：Cloudflare Pages のビルドで `install.sh` をコピーする案をやめ、Cloudflare Workers の静的アセット（`wrangler.toml`、`main` への push で Workers Builds がデプロイ）にした。`/install.sh` は `site/_redirects` で最新の GitHub Release に添付した `install.sh` へ 302 する。main の未リリースのインストーラが利用者に届かず、サイトの中身はリリースされたものだけを説明する、という biblioflow の形に合わせるため。リリースでは `gh release create ... install.sh` で添付する（`RELEASING.md`）。
 - **`WEB_DB_PASSWORD` を新しい秘密にした**：当初の「`POSTGRES_PASSWORD` から導く」案では、web が所有者のパスワードを知っていることになり、読み取り専用ロールの意味がなくなる。install.sh が生成するので、新しく入れる人の手順は増えない。
 - **サイドカーのイメージのタグ**：`tailscale/tailscale:v1.104.2`、`cloudflare/cloudflared:2026.10.5`（どちらも採用時点で 2 週間以上前のもの）。

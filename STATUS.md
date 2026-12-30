@@ -1,6 +1,6 @@
 # STATUS
 
-親セッションだけが更新する（体制は `specs/agent-workflow.md`）。最終更新: 2026-11-13
+親セッションだけが更新する（体制は `specs/agent-workflow.md`）。最終更新: 2026-12-30
 
 ## 進行中
 | タスク | リポジトリ / ブランチ | 担当 | 状態 |
@@ -11,8 +11,8 @@
 - バックログの `compose-rebuild` を `ready` にするか
 
 ## 予定
-- 受け入れ基準 6 の残り：利用者が `~/.config/sounding/dev.env` に `WEBHOOK_URL` と `DELIVERY_CHANNELS`（`webhook` を含む）を入れたら、`digest --once` で実際に 1 回だけ届き、再実行で届かないことを確かめる
-- 段 4 の受け入れ基準 5：利用者の tailnet で `--profile tailscale` を確かめる
+- 段 3 の受け入れ基準 6 の残り：実チャネル（Discord / Slack）で見た目を確かめる（手順は `docs/manual-checks.md`。本物の HTTP の受け手で 1 回だけ届く・再実行で届かないことはテストで自動化済み）
+- 段 4 の受け入れ基準 5：利用者の tailnet で `--profile tailscale` を確かめる（手順と合格の条件は `docs/manual-checks.md`）
 - 以後の作業は `specs/backlog.md` が正（ループがそこから取る）。小さな修正 `compose-rebuild` は `needs-approval`
 - Anthropic のキーを入れたら、実モデルで費用と品質を測って `LLM_DAILY_BUDGET_USD` の既定を見直す
 
@@ -20,6 +20,7 @@
 - なし
 
 ## 直近の完了
+- 確認の自動化（2026-12-30）：webhook を 127.0.0.1 の本物の HTTP の受け手に `digest --once` で送り、失敗の記録・302 を追わない・1 回だけ届く・再実行で送らないをテストに。`LLM_DAILY_BUDGET_USD` を環境変数から `summarize --once` まで FakeProvider の費用で通し、予算で停止・同日の再実行は呼ばない・翌日に戻る・0 は無制限をテストに。手で行う確認を `docs/manual-checks.md` に
 - **v0.1.0 をリリース**（2026-11-13）。#30 をマージ、タグと GitHub Release（`install.sh` 添付）。紹介サイトを `wrangler deploy` で公開し、Workers Builds も接続。本番で確認：`/`・`/en/` が 200 とセキュリティヘッダー、`/install.sh` が Release へ 302 で中身が一致、その経路で `v0.1.0` が入る。`RELEASING.md` を日本語に（#31）
 - 開発ループの仕組み（#28、2026-11-12）：`specs/backlog.md`、`/dev-loop`、ループ用のガード、`scripts/test.sh`。バックログを v0.1.0 の状態に合わせた（2026-11-13）
 - **段 4 完了**（2026-11-12）。5/5。サイトの公開のしかたを biblioflow と揃えた（Workers の静的アセット、`/install.sh` は最新 Release の添付へ 302）。`scripts/version.py` と CI の version・installer ジョブ。例のプロファイルのフィードを実在するもの（APNIC・IETF のブログ）に。リリースブランチの新規インストールで 3 つが healthy、版は 0.1.0、テスト 495 件通過
