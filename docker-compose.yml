@@ -20,7 +20,8 @@ x-app-env: &app-env
 
 x-app-common: &app-common
   build: *app-build
-  image: sounding-app:local
+  # Per instance: a second instance (README) building another version must not retag the first one's image.
+  image: ${SOUNDING_INSTANCE:-sounding}-app:local
   read_only: true
   tmpfs:
     - /tmp
