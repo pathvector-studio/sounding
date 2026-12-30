@@ -8,6 +8,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ### Added
 - `docs/manual-checks.md`: the exact steps to verify the Tailscale mode on your tailnet and webhook delivery to a real Discord / Slack channel; webhook idempotency and the daily LLM budget are now covered by end-to-end tests.
+- `scripts/smoke-fresh-install.sh` (`docs/fresh-install-smoke.md`): installs a throwaway instance with `install.sh`, checks health, fetches a synthetic local feed, builds a digest and checks the webhook lands exactly once and reruns send nothing, then removes everything. Local only; nothing is sent outside the machine.
 
 ### Fixed
 - A second instance on the same machine (`SOUNDING_INSTANCE`) now builds its own image (`<SOUNDING_INSTANCE>-app:local`) instead of retagging the first one's; README gains a pre-read install, first digest, uninstall and support sections, plus `SECURITY.md` and `CONTRIBUTING.md`.
