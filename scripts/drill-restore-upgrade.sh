@@ -159,7 +159,11 @@ fingerprint() {
   printf '.env=%s\n' "$(shasum -a 256 < "${dir}/.env" | cut -d' ' -f1)"
 }
 alembic_rev() { psql_q "select version_num from alembic_version"; }
-show_fp() { sed -E 's/=([0-9]+):([0-9a-f]{8})[0-9a-f]*/=\1 rows (md5 \2…)/; s/^(profile\.yaml|\.env)=(.{12}).*/\1=sha256 \2…/' <<< "$1" | sed 's/^/    /'; }
+show_fp() {
+  sed -E 's/=([0-9]+):([0-9a-f]{8})[0-9a-f]*$/=\1 rows (md5 \2…)/; s/=0:-$/=0 rows/;
+          s/^profile\.yaml=(.{12}).*/profile.yaml=sha256 \1…/; s/^\.env=.*/.env=sha256 compared (not shown)/' <<< "$1" \
+    | sed 's/^/    /'
+}
 
 compare() {  # <before> <after> <label>
   if [ "$1" = "$2" ]; then ok "$3: every row, profile.yaml and .env identical"; show_fp "$2"; return; fi
