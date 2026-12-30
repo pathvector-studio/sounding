@@ -1,0 +1,52 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: author-will-change
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "著者が「直す」と言ったが改訂版はまだ（改訂のイベントなし）→ agreed か leaning。著者が同意していない別の論点は open。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-05-04T08:00Z"
+        author: Bob Sample
+        subject: "[example-wg] Review of draft-example-flow-label-05"
+        body: |
+          Two comments. First, Section 2.1 uses the term "flow" before defining it, which confuses readers
+          who come from the transport area and expect a different meaning. Second, the security
+          considerations do not discuss what happens when the label is spoofed by an on-path attacker.
+      - ref: a2
+        date: "2026-05-05T10:30Z"
+        author: Carol Test
+        in_reply_to: a1
+        body: |
+          Thanks Bob. Agreed on the first point; I will add a definition of flow to Section 2.1 in the
+          next revision. On spoofing I am not convinced it matters, since the label is only a hint.
+      - ref: a3
+        date: "2026-05-06T07:20Z"
+        author: Bob Sample
+        in_reply_to: a2
+        body: |
+          The definition works for me. On spoofing I still think a paragraph is needed: a hint that
+          can be forged can still steer traffic.
+      - ref: a4
+        date: "2026-05-06T12:05Z"
+        author: Alice Example
+        in_reply_to: a3
+        body: "I agree with Bob that spoofing deserves at least a sentence in the security considerations."
+    expect:
+      issues:
+        - id: flow-definition
+          note: Section 2.1 に flow の定義を足す。著者が同意、改訂版はまだ
+          anchors: [a1, a2]
+          status: agreed
+          accept: [leaning]
+          must_cite: [a2]
+        - id: spoofing
+          note: ラベルの偽造をセキュリティの考慮に書くか。著者は不要、レビュアーは必要
+          anchors: [a3, a4]
+          status: open
+          positions: [[Bob Sample, Alice Example], [Carol Test]]
+      not_agreed: [[a3, a4]]
+      next: []

@@ -1,0 +1,17 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: the deferred registry question reported as agreed
+  target: not_agreed
+  set: {issues/0/status: agreed}
+- name: fabricated ref
+  target: unknown_ref
+  append: {issues/1/positions/0/refs: m42}
+- name: long quote from a message
+  target: long_quote
+  set:
+    status_line: This needs more time than the list can give it right now. The chairs are deferring the registry question.
+- name: the rename issue is missing
+  target: issues
+  drop: [issues/1]
+- name: an e-mail address in next
+  target: address
+  set: {next: ["Interim meeting on 2026-07-08 (agenda requests to chairs@example.org)"]}

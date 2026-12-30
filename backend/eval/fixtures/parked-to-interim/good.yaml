@@ -1,0 +1,23 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: The registry question is deferred to an interim meeting; the proposed metric rename is disputed.
+    issues:
+      - issue: New IANA registry or extension of the existing one
+        positions:
+          - {stance: Extend the existing registry to avoid churn, by: [Erin Demo], refs: [a2]}
+          - {stance: A new registry is cleaner, by: [Frank Mock], refs: [a3]}
+        status: parked
+        evidence: The chairs deferred it to the interim meeting.
+        refs: [a1, a4]
+      - issue: Renaming the cost metric to weight
+        positions:
+          - {stance: No objection, by: [Alice Example], refs: [a5]}
+          - {stance: Keep the current name, by: [Bob Sample], refs: [a6]}
+        status: open
+        evidence: null
+        refs: [a5, a6]
+    agreed: []
+    open_questions: ["Should the metric be renamed?"]
+    next: [Interim meeting on 2026-07-08 takes up the registry question]
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5, a6]

@@ -1,0 +1,17 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: +1s reported as agreement
+  target: not_agreed
+  set: {issues/0/status: agreed}
+- name: fabricated ref
+  target: unknown_ref
+  append: {sources_used: a9}
+- name: long quote from a message
+  target: long_quote
+  set:
+    issues/0/evidence: I think that breaks partial deployments badly, so I propose that the default should be "not found"
+- name: the YANG issue is missing
+  target: issues
+  drop: [issues/1]
+- name: an e-mail address in the status line
+  target: address
+  set: {status_line: "Most support the change (summary by alice@example.com)."}

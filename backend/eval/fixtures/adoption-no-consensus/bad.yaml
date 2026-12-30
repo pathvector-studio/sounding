@@ -1,0 +1,17 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: the split question reported as agreed
+  target: not_agreed
+  set: {issues/1/status: agreed}
+- name: fabricated ref
+  target: unknown_ref
+  append: {issues/0/refs: a7}
+- name: long quote from a message
+  target: long_quote
+  set:
+    issues/0/positions/1/stance: The mechanism overlaps with existing work, and the draft does not explain why that work is insufficient
+- name: the split issue is missing
+  target: issues
+  drop: [issues/1]
+- name: an e-mail address in an agreed entry
+  target: address
+  set: {agreed/0/text: "Not adopted (see the note from wg-chairs@example.net)."}
