@@ -6,6 +6,9 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ## [Unreleased]
 
+### Added
+- `docs/manual-checks.md`: the exact steps to verify the Tailscale mode on your tailnet and webhook delivery to a real Discord / Slack channel; webhook idempotency and the daily LLM budget are now covered by end-to-end tests.
+
 ## [0.1.0] - 2026-11-12
 
 First preview release. Sounding fetches the IETF mailing lists and RSS / Atom feeds you choose, picks what matches your interest profile, and sends a daily digest of where each discussion stands, with links to the sources. It runs on your machine with Docker Compose and uses your own LLM key; with the default `LLM_PROVIDER=none` nothing is sent to an LLM.

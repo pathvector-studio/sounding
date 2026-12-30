@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import pytest
 from apscheduler.triggers.cron import CronTrigger
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from sounding import jobs
 from sounding.cli import format_status, main
@@ -115,6 +115,73 @@ def test_budget_exceeded_stops_calls_and_records_ids(session, sf, src):
     assert c["created"] == 1 and c["budget_skipped"] == 2 and len(c["budget_skipped_ids"]) == 2
     assert set(c["budget_skipped_ids"]) | {o.conversation_id for o in rep.outcomes if o.status == "created"} == set(ids)
     assert "budget" in c["budget_skipped_note"]
+
+
+def test_budget_from_env_through_cli_stops_reruns_and_resets_next_day(session, sf, src, tmp_path, monkeypatch, capsys):
+    """LLM_DAILY_BUDGET_USD end to end: env -> Settings -> build_client -> `summarize --once`, with simulated costs.
+
+    Each FakeProvider call is 10,000 in + 1,000 out tokens on claude-opus-5-5 = $0.04 + $0.02 = $0.06. With a
+    $0.10 budget the check before a call sees $0.00, then $0.06 (both < $0.10), then $0.12 (>= $0.10): 2 calls.
+    """
+    from datetime import timedelta
+
+    from sounding import llm
+    from sounding.llm import Usage
+
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("ietf:\n  working_groups: [sidrops]\n")
+    for k, v in {"PROFILE_PATH": str(profile), "LLM_PROVIDER": "anthropic", "LLM_API_KEY": KEY, "LLM_DAILY_BUDGET_USD": "0.10"}.items():
+        monkeypatch.setenv(k, v)
+    fake = FakeProvider(echo(), usage=Usage(10_000, 1_000))
+    built: list[LLMClient] = []
+
+    def build(s, f):
+        c = llm.build_client(s, f, provider=fake)  # the real factory: the budget comes from the settings
+        built.append(c)
+        return c
+
+    monkeypatch.setattr(jobs, "build_client", build)
+    get_settings.cache_clear()
+    try:
+        ids = [add(session, src, f"<b{n}@example.com>", subject=f"[sidrops] draft-ietf-sidrops-x budget {n}", hours=n).conversation_id
+               for n in range(5)]
+
+        # day 1, first run: two calls, then stop; the other three are listed, the run is still ok
+        assert main(["summarize", "--once"]) == 0
+        out = capsys.readouterr().out
+        assert built[-1].daily_budget_usd == Decimal("0.10")
+        assert fake.calls == 2 and "created=2" in out and "budget_skipped=3" in out and "llm_calls=2" in out
+        assert out.count("not summarized (daily budget exceeded)") == 3 and "cost=$0.120000" in out
+        session.expire_all()
+        assert session.scalar(select(func.sum(LlmCall.cost_usd))) == Decimal("0.12")
+        assert session.scalar(select(func.count()).select_from(LlmCall)) == 2  # a blocked call leaves no row
+        r1 = runs(session)[-1]
+        assert r1.status == "ok" and r1.counts["budget_skipped"] == 3
+
+        # day 1, rerun: already over budget -> no provider call at all, nothing logged, same three skipped
+        assert main(["summarize", "--once"]) == 0
+        out = capsys.readouterr().out
+        assert fake.calls == 2 and "created=0" in out and "budget_skipped=3" in out and "cost=$0.000000" in out
+        assert set(runs(session)[-1].counts["budget_skipped_ids"]) == set(r1.counts["budget_skipped_ids"])
+        assert session.scalar(select(func.count()).select_from(LlmCall)) == 2
+
+        # next calendar day (in TZ): move today's spend to yesterday -> the window is empty again -> two more, one left
+        with sf() as s:
+            s.execute(update(LlmCall).values(created_at=LlmCall.created_at - timedelta(days=1)))
+            s.commit()
+        assert main(["summarize", "--once"]) == 0
+        out = capsys.readouterr().out
+        assert fake.calls == 4 and "created=2" in out and "budget_skipped=1" in out
+
+        # LLM_DAILY_BUDGET_USD=0 means unlimited: the last one goes through
+        monkeypatch.setenv("LLM_DAILY_BUDGET_USD", "0")
+        get_settings.cache_clear()
+        assert main(["summarize", "--once"]) == 0
+        out = capsys.readouterr().out
+        assert built[-1].daily_budget_usd == 0 and fake.calls == 5 and "created=1" in out and "budget_skipped=0" in out
+        assert {s.conversation_id for s in session.scalars(select(ConversationState))} == set(ids)
+    finally:
+        get_settings.cache_clear()
 
 
 def test_config_error_stops_run_and_fails(session, sf, src):
