@@ -11,6 +11,8 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 - `scripts/smoke-fresh-install.sh` (`docs/fresh-install-smoke.md`): installs a throwaway instance with `install.sh`, checks health, fetches a synthetic local feed, builds a digest and checks the webhook lands exactly once and reruns send nothing, then removes everything. Local only; nothing is sent outside the machine.
 - `scripts/drill-restore-upgrade.sh` (`docs/restore-upgrade-drill.md`): on a throwaway instance with synthetic data, checks that a backup restored into a freshly reinstalled instance, and an update with `install.sh` from the previous release, keep every row, the profile and `.env`. README gains the steps to restore onto a fresh machine.
 
+- `GET /readyz` on the web UI: `ok` when the database can be read, `503 not ready` otherwise (no details, no login). The web container's healthcheck now uses it, so `docker compose ps` shows `unhealthy` while the database is down. `docs/operations.md` (linked from the README) gives the daily check, how to read the logs and the order to look in when something breaks; a failed email / webhook delivery is now logged at `WARNING` (was `INFO`) so it shows up there.
+
 ### Fixed
 - A second instance on the same machine (`SOUNDING_INSTANCE`) now builds its own image (`<SOUNDING_INSTANCE>-app:local`) instead of retagging the first one's; README gains a pre-read install, first digest, uninstall and support sections, plus `SECURITY.md` and `CONTRIBUTING.md`.
 
