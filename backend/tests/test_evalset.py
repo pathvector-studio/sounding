@@ -266,38 +266,7 @@ def test_a_prompt_change_without_a_version_bump_fails(monkeypatch, change):
 
 # --- runner (R10, R13 path test) -----------------------------------------------------------------
 
-def to_prod_refs(value, refs):
-    """Case refs -> m<id>; refs the case does not have (fabricated ones) stay as they are."""
-    if isinstance(value, dict):
-        return {k: ([refs.get(r, r) for r in v] if k in ("refs", "sources_used") else to_prod_refs(v, refs))
-                for k, v in value.items()}
-    if isinstance(value, list):
-        return [to_prod_refs(v, refs) for v in value]
-    return value
-
-
-class Responder:
-    """FakeProvider script: answers each (case, step) in order with a fixture output in production refs.
-
-    The refs of the step's messages are read from the prompt in order, so it also checks that every
-    new message of the step is in the prompt.
-    """
-
-    def __init__(self, cases, outputs_for):
-        self.queue = [(c, n) for c in cases for n in range(len(c.steps))]
-        self.outputs_for = outputs_for
-        self.maps: dict[str, dict[str, str]] = {}
-        self.seen: list[tuple[str, int, str]] = []
-
-    def __call__(self, req):
-        case, n = self.queue.pop(0)
-        refs = self.maps.setdefault(case.id, {})
-        sent = re.findall(r'<message ref="(m\d+)"', req.user)
-        step = case.steps[n]
-        assert len(sent) == len(step.messages), (case.id, n)
-        refs.update(zip((m.ref for m in step.messages), sent))
-        self.seen.append((case.id, n, req.user))
-        return to_prod_refs(self.outputs_for(case)[n], refs)
+Responder = ev.FixtureResponder  # answers each (case, step) with a fixture; also checks every message is in the prompt
 
 
 def fake_client(sf, script):
@@ -600,6 +569,86 @@ def test_dry_run_from_record_to_comparison_report(session, monkeypatch, tmp_path
     assert ev.main(["compare", str(worse_path), "--baseline", str(baseline), "--report", str(report)]) == 1
     text = report.read_text(encoding="utf-8")
     assert "REGRESSION: mandatory checks failed" in text and "false agreements" in text
+
+
+def _fresh_eval_db(session, monkeypatch):
+    from sounding.config import get_settings
+
+    url = get_settings().database_url.get_secret_value()
+    monkeypatch.setenv("EVAL_DATABASE_URL", url)
+    monkeypatch.setenv("DATABASE_URL", url)
+
+
+def _no_real_provider(monkeypatch):
+    import sounding.llm.providers as providers
+
+    def boom(*a, **kw):
+        raise AssertionError("no real provider may be built")
+    monkeypatch.setattr(providers, "AnthropicProvider", boom)
+    monkeypatch.setattr(providers, "OpenAIProvider", boom)
+
+
+def test_cli_run_fake_good_is_a_keyless_rehearsal(session, monkeypatch, tmp_path, capsys):
+    """run --fake good goes through the production path with no key, even with LLM_PROVIDER set."""
+    _fresh_eval_db(session, monkeypatch)
+    _no_real_provider(monkeypatch)
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    out = tmp_path / "fake.json"
+    assert ev.main(["run", "--fake", "good", "--out", str(out)]) == 0
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["provider"] == "fake" and record["totals"]["failed_cases"] == 0
+    assert record["totals"]["points"] == record["totals"]["max"]
+    assert "time: " in capsys.readouterr().out
+    assert ev.main(["rescore", str(out)]) == 0
+
+
+def test_cli_run_fake_false_agreement_is_reported_as_a_regression(session, monkeypatch, tmp_path, capsys):
+    _fresh_eval_db(session, monkeypatch)
+    _no_real_provider(monkeypatch)
+    out = tmp_path / "worse.json"
+    assert ev.main(["run", "--fake", "false-agreement", "--out", str(out)]) == 1
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["totals"]["false_agreed"] > 0
+    baseline = tmp_path / "baseline.json"
+    good = fixture_record()
+    baseline.write_text(json.dumps({good["prompt_version"]: {good["model"]: ev.baseline_entry(good)}}), encoding="utf-8")
+    assert ev.main(["compare", str(out), "--baseline", str(baseline)]) == 1
+    assert "REGRESSION" in capsys.readouterr().out
+
+
+def test_cli_run_fake_never_writes_into_eval_runs(monkeypatch, capsys):
+    monkeypatch.setenv("EVAL_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/never")
+    out = ev.RUNS_DIR / st.STATE_PROMPT_VERSION / "fake.json"
+    assert ev.main(["run", "--fake", "good", "--out", str(out)]) == 2
+    assert "outside eval/runs/" in capsys.readouterr().err and not out.exists()
+
+
+def test_cli_run_refuses_a_high_budget_without_the_flag(monkeypatch, capsys):
+    _no_real_provider(monkeypatch)
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    assert ev.main(["run", "--budget-usd", "50"]) == 2
+    assert "--allow-high-budget" in capsys.readouterr().err
+
+
+def test_runner_stops_after_a_rate_limit(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"], CASES["parked-to-interim"]]
+    fake, client = fake_client(sf, LLMError("rate_limited"))
+    pauses = []
+    record = ev.run_cases(sf, client, cases, pause_seconds=3, sleep=pauses.append)
+    assert [c["not_run"] for c in record["cases"]] == ["failed:rate_limited", "rate_limited", "rate_limited"]
+    assert fake.calls == 1 and pauses == []
+
+
+def test_runner_pauses_between_cases(session):
+    sf = get_session_factory()
+    cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]]
+    _, client = fake_client(sf, Responder(cases, ev.fixture_outputs("good")))
+    pauses = []
+    record = ev.run_cases(sf, client, cases, pause_seconds=1.5, sleep=pauses.append)
+    assert record["totals"]["failed_cases"] == 0 and pauses == [1.5]
 
 
 def test_compare_refuses_invalid_files(tmp_path, capsys):

@@ -16,40 +16,58 @@
 - 使うキー：`LLM_PROVIDER`・`LLM_API_KEY`・`LLM_MODEL_MAIN`（空なら Anthropic は既定のモデル）・`LLM_API_BASE`（OpenAI 互換のときだけ）・`LLM_MAX_OUTPUT_TOKENS`。`LLM_DAILY_BUDGET_USD` は使わず、`--budget-usd` が上限になる。
 - 記録（`backend/eval/runs/`）にはキーを書かない。書くのはプロバイダー名・モデル名・生の出力・保存された状態・点・費用だけ。
 
+## 安全弁（費用・レート制限）
+| 弁 | 既定 | 何が起きるか |
+|---|---|---|
+| `LLM_PROVIDER` が `none` か空 | — | `scripts/eval-run.sh` も `run` も何も送らずに終了コード 2 |
+| `--budget-usd` | 2 | 使った額がこれに達したら、次のケースの前に止まる（残りは `not_run: budget`）。呼び出しごとの検査は `LLMClient` の日次予算と同じ仕組み（使い捨ての DB なので「その日」＝この実行） |
+| `--budget-usd` の上限 | 5 | 5 を超える値は `--allow-high-budget` がないと拒否（桁の打ち間違い対策） |
+| レート制限 | SDK が 429 を 2 回まで再試行 | それでも `rate_limited` で落ちたら、そのケースは `failed:rate_limited`、**残りのケースは呼ばずに** `not_run: rate_limited` |
+| `--pause-seconds` | 0 | ケースの間に待つ秒数（呼び出しはもともと 1 本ずつ）。レート制限に当たったら 10〜30 にして回し直す |
+| `EVAL_DATABASE_URL` | — | 未設定・空でない DB なら拒否。`scripts/eval-run.sh` が毎回新しいコンテナを立てて消す |
+| `--fake` | — | `FakeProvider` だけを使い、`LLM_*` は読まない（スクリプトは消してから動く）。記録は一時ディレクトリへ。`eval/runs/` には書けない |
+
 ## 手順
-作業は checkout の `backend/` で行う。DB は `scripts/test.sh` と同じ要領で、空の使い捨てのものを立てる（ほかの DB を指すと「空でない」として断る）。
+すべて checkout の最上位から。1〜2 はキー不要で何も送らない。**3 だけが外部送信と課金**。
 
 ```bash
+# 1. 予行（キー不要・何も送らない）
+scripts/test.sh tests/test_evalset.py                 # 採点器・実行器・記録・比較のテスト（実 DB）
+scripts/eval-run.sh --fake good                       # 本番の経路を FakeProvider で通す → 全 8 ケース ok、満点
+scripts/eval-run.sh --fake false-agreement            # 誤った合意を返す版 → 全ケース不合格、終了コード 1
+#   記録は $TMPDIR/sounding-eval-fake-<variant>.json。比較の予行：
+#   (cd backend && uv run python -m sounding.evalset compare "$TMPDIR/sounding-eval-fake-good.json" --baseline /tmp/b.json)
+#   → ベースラインがないので候補の項目を出して 2。それを /tmp/b.json に写して、false-agreement の記録と比べると 1（REGRESSION）
+
+# 2. 実行前の確認
+(cd backend && uv run python -m sounding.evalset check)   # 8 cases ok; 版数と指紋
+#   ~/.config/sounding/eval.env（権限 600）に LLM_PROVIDER・LLM_API_KEY・（任意で）LLM_MODEL_MAIN だけを書く
+
+# 3. 実モデルで実行（ここで外部送信と課金が起きる）
+time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 2
+#   → backend/eval/runs/<版数>/<モデル>.json に記録。表・費用・所要時間を表示
+#   レート制限で止まったら：--pause-seconds 20 を付けて、もう一度（DB はスクリプトが毎回作り直す）
+
+# 4. 記録の検査と比較（キー不要。ここから先は何も送らない）
 cd backend
-
-# 0. キーなしで確かめる（何も送らない）
-uv run python -m sounding.evalset check        # ケースの読み込みと、プロンプトの版数・指紋
-../scripts/test.sh tests/test_evalset.py        # FakeProvider で記録 → 検査 → 比較の予行（使い捨ての DB を自分で立てて消す）
-
-# 1. 使い捨ての PostgreSQL
-docker run -d --rm --name sounding-eval-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=sounding_eval \
-  -p 127.0.0.1:55433:5432 postgres:16
-
-# 2. 実行（ここで外部送信と課金が起きる）。環境ファイルはサブシェルの中でだけ読む
-(
-  set -a; . ~/.config/sounding/eval.env; set +a
-  EVAL_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:55433/sounding_eval \
-    uv run python -m sounding.evalset run --budget-usd 2
-)
-# → eval/runs/<版数>/<モデル>.json に記録、表と費用を表示。所要時間は time を前に付けて測る
-
-# 3. 片付け
-docker stop sounding-eval-db
-
-# 4. 記録の検査（キー不要。ここから先は何も送らない）
 uv run python -m sounding.evalset validate     # 記録とベースラインの形式
 uv run python -m sounding.evalset rescore      # 今の採点器で採点し直して、記録の点と一致するか
 uv run python -m sounding.evalset compare eval/runs/<版数>/<モデル>.json --report /tmp/eval-report.txt
+#   最初の 1 回はベースラインがないので候補の項目を出して 2 → それを eval/baseline.json に写す → もう一度 compare で 0
 ```
 
-- `~/.config/sounding/eval.env` は例。`LLM_*` の行だけを入れた別のファイルにしておくと、ほかの秘密を読み込まずに済む。
-- 回りきらなかったケースは `not_run`（`budget`、`failed:<コード>` など）として記録に残る。コードが `config_error` ならキー・モデル名の設定を見直す。
-- 同じ DB でもう一度回すときは、コンテナを止めて立て直す。
+- `--env-file` はスクリプトのプロセスの中でだけ読まれ、表示されない。コマンドラインにキーを直接書かない。
+- 回りきらなかったケースは `not_run`（`budget`、`rate_limited`、`failed:<コード>` など）として記録に残る。コードが `config_error` ならキー・モデル名の設定を見直す。一部のケースしか回っていない記録はベースラインにしない（`compare` が「not like for like」と注記する）。
+- 手で DB を立てる場合（スクリプトを使わない）は、空の PostgreSQL を `EVAL_DATABASE_URL` に渡して `uv run python -m sounding.evalset run …`。
+
+## 結果とベースラインの置き場所
+| もの | 場所 | 誰が書くか | コミット |
+|---|---|---|---|
+| 実モデルの記録（生の出力・保存された状態・点・費用・指紋） | `backend/eval/runs/<STATE_PROMPT_VERSION>/<モデル>.json` | `run`（`--out` がなければここ） | する（入力が合成なので）。`validate` を通ること |
+| ベースライン | `backend/eval/baseline.json`（`{版数: {モデル: 点}}`） | 人（`compare` の候補を写す） | する（PR で数字の差を見せる） |
+| 比較レポート | `--report` で指定（例 `/tmp/eval-report.txt`） | `compare` | しない（PR 本文に貼る） |
+| `--fake` の記録 | `$TMPDIR/sounding-eval-fake-<variant>.json` | `run --fake` | しない（`eval/runs/` には書けない・置けば `validate` が落とす） |
+| 受け入れ基準 7 の悪い版の記録 | `--out /tmp/eval-worse.json` | `run` | しない |
 
 ## ベースライン
 - `compare` は、ベースライン（`backend/eval/baseline.json`。`{版数: {モデル: 点}}`）にその（版数, モデル）がなければ**候補の項目を表示して終了コード 2** で終わる。ベースラインは自動では書かない。人が候補を `baseline.json` に写し、PR で数字の差を見せる（R12）。
@@ -65,10 +83,10 @@ uv run python -m sounding.evalset compare eval/runs/<版数>/<モデル>.json --
 プロンプトを変えると指紋が変わるので、版数を上げないと `run` は始まらない。手元だけで次のようにして、**コミットしない**。
 1. `prompts/` の根拠の規則を消すなど、文言を悪くする。
 2. `state.py` の `STATE_PROMPT_VERSION` を仮の版数（例：`state-v1-worse`）にし、`check` が出す指紋を `KNOWN_FINGERPRINTS` に足す。
-3. 上の手順 1〜3 で `run --out /tmp/eval-worse.json`（`eval/runs/` に書かない）。
+3. `scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 2 --out /tmp/eval-worse.json`（`eval/runs/` に書かない）。
 4. `compare /tmp/eval-worse.json --version state-v1` で元の版数のベースラインと比べ、回帰として報告されることを確かめる。`--version` を付けないと記録と同じ版数（ここでは仮の版数）のベースラインを探す（既定の比較先は段 A で仮に置いたもの。下の「未決」）。
 5. `git restore` で戻す。
 
 ## 未決（決まったらここも直す）
-- 段 A の仮の決め事 5 点（`positions` の形、`not_agreed` の判定、`agreed_range` を点に入れるか、URL を読み込みで落とすか、`compare` の既定の比較先）。`agreed_range` の扱いが変わると、記録とベースラインの点の欄も変わる（形式の検査は採点器の点の名前に従う）。
+- 段 A の仮の決め事 5 点（判断の資料は [specs/eval-set-decisions.md](../specs/eval-set-decisions.md)。`positions` の形、`not_agreed` の判定、`agreed_range` を点に入れるか、URL を読み込みで落とすか、`compare` の既定の比較先）。`agreed_range` の扱いが変わると、記録とベースラインの点の欄も変わる（形式の検査は採点器の点の名前に従う）。
 - ケースの正解の確認（要判断 4）、記録がない版数を CI で落とすか（要判断 3）、揺れを見る `--repeat` を入れるか（spec「決めたこと」。段 B で実測してから）。

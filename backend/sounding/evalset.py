@@ -25,6 +25,8 @@ import json
 import os
 import re
 import sys
+import tempfile
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -54,6 +56,7 @@ POINTS = ("issues", "status", "citation", "positions", "next", "changed", "agree
 REGRESSION_DROP = 2  # R12: a drop of this many points or more in issues/status/citation is a regression
 JUDGED = ("issues", "status", "citation")  # R12: the points REGRESSION_DROP applies to
 QUOTE_WORDS = 15  # R7: the prompt allows quotes under 15 words
+MAX_BUDGET_USD = Decimal("5")  # run: a --budget-usd above this needs --allow-high-budget (a typo guard)
 
 # STATE_PROMPT_VERSION -> prompt_fingerprint(). Add a line when you bump the version (R14); keep old lines.
 KNOWN_FINGERPRINTS: dict[str, str] = {
@@ -602,6 +605,54 @@ def load_fixtures(case_id: str, directory: Path = FIXTURES_DIR) -> tuple[list[di
     return good, bad
 
 
+FAKE_VARIANTS = ("good", "false-agreement")  # run --fake: the good fixtures, or the not_agreed bad variant
+
+
+def _to_prod_refs(value: Any, refs: dict[str, str]) -> Any:
+    """Case refs -> m<id> in every ``refs`` / ``sources_used`` list; unknown refs stay as they are."""
+    if isinstance(value, dict):
+        return {k: ([refs.get(r, r) for r in v] if k in ("refs", "sources_used") and isinstance(v, list)
+                    else _to_prod_refs(v, refs)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_to_prod_refs(v, refs) for v in value]
+    return value
+
+
+class FixtureResponder:
+    """A ``FakeProvider`` script answering each (case, step) in order with a fixture output.
+
+    The production refs of the step's messages are read from the prompt in order (``<message ref="m…">``),
+    so the answer cites the same messages the fixture does. Used by ``run --fake`` (a keyless
+    rehearsal of stage B) and by the tests.
+    """
+
+    def __init__(self, cases: list[Case], outputs_for: Callable[[Case], list[dict[str, Any]]]) -> None:
+        self.queue = [(c, n) for c in cases for n in range(len(c.steps))]
+        self.outputs_for = outputs_for
+        self.maps: dict[str, dict[str, str]] = {}
+        self.seen: list[tuple[str, int, str]] = []
+
+    def __call__(self, req: Any) -> Any:
+        case, n = self.queue.pop(0)
+        refs = self.maps.setdefault(case.id, {})
+        sent = re.findall(r'<message ref="(m\d+)"', req.user)
+        step = case.steps[n]
+        if len(sent) != len(step.messages):
+            raise AssertionError(f"{case.id} step {n}: {len(sent)} messages in the prompt, {len(step.messages)} in the case")
+        refs.update(zip((m.ref for m in step.messages), sent, strict=True))
+        self.seen.append((case.id, n, req.user))
+        return _to_prod_refs(self.outputs_for(case)[n], refs)
+
+
+def fixture_outputs(variant: str) -> Callable[[Case], list[dict[str, Any]]]:
+    """Outputs per case for ``run --fake <variant>``."""
+    if variant == "good":
+        return lambda c: load_fixtures(c.id)[0]
+    if variant == "false-agreement":
+        return lambda c: next(b for b in load_fixtures(c.id)[1] if b["target"] == "not_agreed")["outputs"]
+    raise ValueError(variant)
+
+
 # --- runner (R10) --------------------------------------------------------------------------------
 
 @dataclass
@@ -696,17 +747,30 @@ def run_case(session_factory: Callable[[], Session], client: LLMClient, case: Ca
 
 def run_cases(
     session_factory: Callable[[], Session], client: LLMClient, cases: list[Case], *,
-    budget_usd: Decimal | None = None,
+    budget_usd: Decimal | None = None, pause_seconds: float = 0.0, sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Run and score every case; returns the record (R11): raw and stored outputs, scores, cost."""
+    """Run and score every case; returns the record (R11): raw and stored outputs, scores, cost.
+
+    Guards for a real model: stops before a case once ``budget_usd`` is spent (``not_run: budget``),
+    and stops after the first case that ends in ``rate_limited`` (the SDK has already retried), so the
+    remaining cases are ``not_run: rate_limited`` instead of each being retried into the limit again.
+    ``pause_seconds`` waits between cases (calls are already sequential).
+    """
     spent = Decimal(0)
     results, runs = [], []
-    for case in cases:
-        if budget_usd is not None and spent >= budget_usd:
-            results.append(case_result(case, [], not_run="budget"))
+    stop: str | None = None
+    for i, case in enumerate(cases):
+        if stop is None and budget_usd is not None and spent >= budget_usd:
+            stop = "budget"
+        if stop is not None:
+            results.append(case_result(case, [], not_run=stop))
             runs.append({"id": case.id, "steps": []})
             continue
+        if i and pause_seconds > 0:
+            sleep(pause_seconds)
         steps = run_case(session_factory, client, case)
+        if steps and steps[-1].code == "rate_limited":
+            stop = "rate_limited"
         spent += sum((s.cost_usd for s in steps), Decimal(0))
         scores = []
         for n, s in enumerate(steps):
@@ -1016,8 +1080,23 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     from sounding.db import dispose_engine, get_session_factory
     from sounding.llm import build_provider
 
+    from sounding.llm import FakeProvider
+
     eval_url = os.environ.get("EVAL_DATABASE_URL", "").strip()
     settings = Settings(database_url=eval_url or "postgresql+psycopg://unused@127.0.0.1:1/unused")
+    if args.budget_usd > MAX_BUDGET_USD and not args.allow_high_budget:
+        print(f"--budget-usd {args.budget_usd} is above {MAX_BUDGET_USD}: add --allow-high-budget if you mean it.",
+              file=sys.stderr)
+        return 2
+    if args.fake:
+        # Keyless rehearsal: never builds a real provider, whatever LLM_PROVIDER says.
+        cases = _selected(args.case)
+        provider = FakeProvider(FixtureResponder(cases, fixture_outputs(args.fake)))
+        if args.out and _committed(Path(args.out)):
+            print("a --fake record is not a measurement: write it outside eval/runs/", file=sys.stderr)
+            return 2
+        if not args.out:
+            args.out = str(Path(tempfile.gettempdir()) / f"sounding-eval-fake-{args.fake}.json")
     provider = provider or build_provider(settings)
     if provider is None:
         print("LLM_PROVIDER is none: nothing was sent. Set LLM_PROVIDER and LLM_API_KEY to run the evaluation.",
@@ -1046,12 +1125,16 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     # A fresh database, so the "daily" budget is this run's budget (checked before every call).
     client = LLMClient(provider, sf, tz=settings.tz, daily_budget_usd=args.budget_usd,
                        default_max_tokens=settings.llm_max_output_tokens)
-    record = run_cases(sf, client, cases, budget_usd=args.budget_usd)
+    print(f"running {len(cases)} cases with {provider.name}/{provider.model_for('main')} "
+          f"(budget ${args.budget_usd}, pause {args.pause_seconds}s)", file=sys.stderr)
+    started = time.monotonic()
+    record = run_cases(sf, client, cases, budget_usd=args.budget_usd, pause_seconds=args.pause_seconds)
+    elapsed = time.monotonic() - started
     path = Path(args.out) if args.out else _record_path(record["prompt_version"], record["model"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(format_table(record))
-    print(f"cost: ${record['cost_usd']}  record: {path}")
+    print(f"cost: ${record['cost_usd']}  time: {elapsed:.0f}s  record: {path}")
     return 0 if record["totals"]["failed_cases"] == 0 else 1
 
 
@@ -1136,6 +1219,11 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="run the cases against the configured model (needs EVAL_DATABASE_URL)")
     r.add_argument("--case", action="append", help="only this case (repeatable)")
     r.add_argument("--budget-usd", type=Decimal, default=Decimal("2"), help="stop when this run has cost this much")
+    r.add_argument("--allow-high-budget", action="store_true", help=f"allow --budget-usd above {MAX_BUDGET_USD}")
+    r.add_argument("--pause-seconds", type=float, default=0.0, help="wait this long between cases (rate limits)")
+    r.add_argument("--fake", choices=FAKE_VARIANTS,
+                   help="keyless rehearsal: FakeProvider answers with the fixtures; nothing is sent "
+                        "(record goes to the temp directory unless --out, never to eval/runs/)")
     r.add_argument("--out", help="record path (default eval/runs/<prompt-version>/<model>.json)")
     r.set_defaults(func=cmd_run)
     v = sub.add_parser("validate", help="check the format of records and of the baseline")
