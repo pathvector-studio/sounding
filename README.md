@@ -288,6 +288,14 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 - `BACKUP_DIR` は別のディスクか別のマシンに置いてください。同じディスクのバックアップはそのディスクと一緒に失われます。
 - **`.env` は含まれません**。`WEB_DB_PASSWORD`、`SESSION_SECRET`、LLM のキーなどは自分で安全な場所に控えてください。
 
+**まっさらな環境（別のマシン、消したあと）に戻す**：
+1. `SOUNDING_NO_START=1` を付けて `install.sh` を実行する（取得と `.env` の生成だけ。起動しない）。
+2. できた `.env` を控えておいた `.env` で置き換え、スナップショットの `profile.yaml` を `config/profile.yaml` にコピーする。
+3. もう一度 `install.sh`（起動する。新しい空のデータベースができる）。
+4. `scripts/restore.sh --yes <スナップショット>`。
+
+この手順と更新（「更新」）でデータが保たれることは、`scripts/drill-restore-upgrade.sh` で使い捨てのインスタンスに通して確かめられます（[docs/restore-upgrade-drill.md](docs/restore-upgrade-drill.md)）。
+
 ### 定期バックアップ
 
 毎日バックアップを取り、週に 1 回、最新のスナップショットを `--check` で確かめます。`crontab -e` に、パスを自分の環境に置き換えて書きます。
