@@ -33,7 +33,13 @@ scripts/version.py set X.Y.Z
 
 ## 2. タグの前の確認
 
-マージしたリリースのコミットで：
+マージしたリリースのコミットで、まず機械で決められる項目をまとめて確かめる（ネットワークに出ず、`.env` も読まない。落ちた項目と理由を表示する。`--list` で項目の一覧、項目名を並べるとそれだけを実行）：
+
+```bash
+scripts/preflight.py
+```
+
+そのうえで：
 
 - [ ] **秘密と個人の情報**：main への push で CI の `private-info` ジョブが通っている（全ファイル、全コミットのメールとメッセージ、履歴全体の gitleaks）。
 - [ ] そのコミットで **CI がすべて通っている**：private-info、version、compose、backend、installer、audit-backend（本番依存に high・critical の勧告がない、ライセンス）。
