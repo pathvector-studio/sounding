@@ -7,10 +7,15 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ## [Unreleased]
 
 ### Added
+<<<<<<< HEAD
 - Draft spec for an evaluation set and prompt regression tests for "where it stands" (`specs/eval-set.md`); nothing changes in how Sounding runs yet.
 - Developers: an evaluation set for "where it stands" (8 synthetic threads with their expected state) and a scorer that needs no LLM, run in the tests; a prompt change now fails the tests until `STATE_PROMPT_VERSION` is bumped. `python -m sounding.evalset` (`check`, `rescore`, `compare`, and a manual `run` that sends nothing while `LLM_PROVIDER=none`). Nothing changes for users.
 - Developers: the evaluation set checks the format of run records and the baseline (`python -m sounding.evalset validate`), `compare` shows each score next to the baseline, and `docs/eval-run.md` explains how to run it with your own key (what is sent out, where the key stays). Nothing changes for users.
 - Developers: `scripts/eval-run.sh` runs the evaluation set against a throwaway database it starts and removes; `--fake good` / `--fake false-agreement` rehearse the whole run with no key and nothing sent. A real run now stops the remaining cases after a rate limit, can pause between cases (`--pause-seconds`), and refuses a `--budget-usd` above 5 without `--allow-high-budget`. Nothing changes for users.
+- `docs/manual-checks.md`: the exact steps to verify the Tailscale mode on your tailnet and webhook delivery to a real Discord / Slack channel; webhook idempotency and the daily LLM budget are now covered by end-to-end tests.
+
+### Fixed
+- A second instance on the same machine (`SOUNDING_INSTANCE`) now builds its own image (`<SOUNDING_INSTANCE>-app:local`) instead of retagging the first one's; README gains a pre-read install, first digest, uninstall and support sections, plus `SECURITY.md` and `CONTRIBUTING.md`.
 
 ## [0.1.0] - 2026-11-12
 

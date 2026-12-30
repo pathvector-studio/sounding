@@ -29,7 +29,7 @@
 scripts/version.py set X.Y.Z
 ```
 
-`CHANGELOG.md` の `## [Unreleased]` を `## [X.Y.Z] - YYYY-MM-DD` に変え、その上に空の `## [Unreleased]` を足し、Upgrade notes に新しい `.env` のキーと手作業がすべて書いてあるか確かめる。サイトが版に触れているなら（`site/index.html`、`site/en/index.html`）同じ PR で直す。PR を出し、CI が通ったらマージする（`site/` を変えるのでマージはメンテナーの承認）。
+`CHANGELOG.md` の `## [Unreleased]` を `## [X.Y.Z] - YYYY-MM-DD` に変え、その上に空の `## [Unreleased]` を足し、Upgrade notes に新しい `.env` のキーと手作業がすべて書いてあるか確かめる。サイトと README が版に触れているなら（`site/index.html`、`site/en/index.html`、README の「手で入れる」の clone の例）同じ PR で直す。PR を出し、CI が通ったらマージする（`site/` を変えるのでマージはメンテナーの承認）。
 
 ## 2. タグの前の確認
 

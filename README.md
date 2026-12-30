@@ -2,6 +2,8 @@
 
 > 一次情報の「議論の現在地」を測る、技術者向けのセルフホスト型ダイジェスト。
 
+**In English:** Sounding is a self-hosted daily digest for network engineers. It fetches the IETF mailing lists and RSS / Atom feeds you choose, keeps what matches your interest profile, and summarizes, per thread, where the discussion stands (what is contested, what is agreed, what is still open), with links to the sources. It runs with Docker Compose on your machine and uses your own Anthropic or OpenAI key (the default sends nothing to an LLM). Preview release; the documentation is in Japanese. Overview in English: https://sounding.pathvector.dev/en/ — install: `curl -sSL https://sounding.pathvector.dev/install.sh | bash`. Security reports: [SECURITY.md](SECURITY.md). Questions and bugs: [GitHub Issues](https://github.com/pathvector-studio/sounding/issues). MIT licensed.
+
 ## 名前について
 
 **Sounding**（サウンディング）は二つの意味を重ねた名前です。
@@ -17,7 +19,7 @@
 
 追うべき一次情報が多すぎる専門職のための、**全部は見せない**ニュース集約です。
 
-1. RSS フィードと **IETF メーリングリスト**（＋ Datatracker の文書状態）を集める
+1. RSS フィードと **IETF メーリングリスト**を集める（Datatracker の文書状態は次の拡張の予定、[specs/roadmap.md](specs/roadmap.md)）
 2. 利用者の **興味プロファイル**（WG 名・draft 名・キーワード・情報源）で選別する
 3. LLM でスレッドごとに **「議論の現在地」** を要約する
    - 何が争点か
@@ -42,7 +44,7 @@
 
 ## 開発状況
 
-**段 4（インストール・公開モード・バックアップ）まで、紹介サイトを除いて実装済み**。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。残りは紹介サイトです。
+**プレビュー版（v0.x）**。MVP の段 4（インストール・公開モード・バックアップ・紹介サイト）まで実装済みで、最初のリリースは v0.1.0 です。0.x のあいだは、壊す変更が MINOR の版で入ることがあります（その場合は [CHANGELOG.md](CHANGELOG.md) の Upgrade notes に手順を書きます）。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。紹介サイトは https://sounding.pathvector.dev です。
 
 | ドキュメント | 内容 |
 |---|---|
@@ -53,10 +55,18 @@
 
 ## 起動手順
 
-Docker（Compose v2 つき）と git が必要です。
+Docker（Compose v2 つき）と git が必要です。Linux と macOS（Docker Desktop・OrbStack）で動かしています（Windows は WSL 2 の中で試してください。未確認です）。
 
 ```bash
 curl -sSL https://sounding.pathvector.dev/install.sh | bash
+```
+
+このアドレスは最新の GitHub Release に添付した `install.sh` に転送されます。実行する前に中身を読みたいときは、落としてから実行します。
+
+```bash
+curl -sSLo install.sh https://sounding.pathvector.dev/install.sh
+less install.sh
+bash install.sh
 ```
 
 `install.sh` は `~/sounding`（`SOUNDING_DIR` で変更）に最新のリリースタグを clone し、次を行って起動します。途中までしか落ちてこなかったときに半端に実行されないよう、スクリプト全体を関数で包んであります。
@@ -89,9 +99,22 @@ docker compose exec sounding-worker python -m sounding sources
 
 worker は起動直後に 1 回取得し、その後は `FETCH_INTERVAL_MINUTES` ごとに取得します。`CONTENT_RETENTION_DAYS` を過ぎた本文は毎日 03:30 に消します（メタデータは残す）。`FETCH_CONTACT` と `IDENTITY_SECRET` のどちらかが未設定のあいだ、IETF のリストは取得されません（RSS は動きます）。`sounding-web`（Web UI）も一緒に起動します（下の「Web UI（段 3）」）。
 
+- `FETCH_CONTACT` は、IETF の匿名 IMAP のパスワードと、RSS 取得時の User-Agent に入ります（IETF の案内どおり）。
+- フィードの URL は指定されたとおりに取得します。記事のページはたどらないので、robots.txt は参照しません。
+
+`FETCH_CONTACT` などを `.env` にあとから書いたときは、`docker compose up -d` で worker を作り直します（`restart` では `.env` を読み直しません）。`config/profile.yaml` だけを変えたときは `docker compose restart sounding-worker` で足ります。
+
+**最初のダイジェスト**は `profile.digest.schedule`（既定は毎朝 07:00）に作られるので、入れた直後の Web UI には何も出ません。すぐ見たいときは、最初の取得が終わってから（`status` の fetch が `ok`）、送らずに作ります。
+
+```bash
+docker compose exec sounding-worker python -m sounding digest --once --no-deliver
+```
+
+LLM が `none` のままだと、会話は件名とリンクに「（まだ要約なし）」と出るだけで、「現在地」の要約は付きません（健康状態の節にも LLM が無効と出ます。有効にするのは下の「LLM による要約（段 2）」）。
+
 ### 手で入れる
 
-`install.sh` を使わないときは、clone したディレクトリで次を行います。
+`install.sh` を使わないときは、最新のリリースタグを clone し（`git clone --branch v0.1.0 https://github.com/pathvector-studio/sounding.git`。タグは [Releases](https://github.com/pathvector-studio/sounding/releases) で確かめる。`main` は未リリースの変更を含みます）、そのディレクトリで次を行います。
 
 1. `cp .env.example .env` し、`chmod 600 .env`。`POSTGRES_PASSWORD`・`WEB_DB_PASSWORD`・`SESSION_SECRET`・`IDENTITY_SECRET` をそれぞれ `openssl rand -hex 32` の出力に置き換える（`IDENTITY_SECRET` は最初の起動のあとは変えない）。`FETCH_CONTACT` に連絡先のメールアドレスを書く
 2. `cp config/profile.example.yaml config/profile.yaml` し、追いたい WG・リスト・フィードを書く
@@ -101,9 +124,20 @@ worker は起動直後に 1 回取得し、その後は `FETCH_INTERVAL_MINUTES`
 
 `install.sh` をもう一度実行します（`curl -sSL https://sounding.pathvector.dev/install.sh | bash`、または `~/sounding/install.sh`）。最新のリリースタグに checkout を進めてイメージを作り直します。手元の変更があれば何もせず止まり、`.env` と `config/profile.yaml` には触りません。更新の前に `scripts/backup.sh` でバックアップを取ってください（「バックアップと復元」）。DB の migration は前へ進むだけで、戻せません。戻したいときはバックアップから復元します。リリースごとに `.env` へ足す値があれば、[CHANGELOG.md](CHANGELOG.md) の Upgrade notes に書きます。
 
+### アンインストール
+
+インストール先で次を実行すると、コンテナ・ボリューム（データベースを含む）・アプリのイメージを消します。データを残したいときは先に `scripts/backup.sh` を取ります（バックアップは `BACKUP_DIR`、既定はインストール先の `backups/` なので、消す前に移します）。
+
+```bash
+cd ~/sounding
+docker compose --profile tailscale --profile cloudflare down -v
+docker image rm sounding-app:local     # 2 つ目のインスタンスなら <SOUNDING_INSTANCE>-app:local
+cd ~ && rm -rf ~/sounding
+```
+
 ### 同じマシンで 2 つ目を動かす
 
-コンテナ名は `SOUNDING_INSTANCE`、compose のプロジェクト名（ボリュームの名前もこれで決まる）は `COMPOSE_PROJECT_NAME` で決まります。別のディレクトリに入れ、どちらも別の名前にし、ポートも変えます。
+コンテナ名とイメージ名は `SOUNDING_INSTANCE`、compose のプロジェクト名（ボリュームの名前もこれで決まる）は `COMPOSE_PROJECT_NAME` で決まります。別のディレクトリに入れ、どちらも別の名前にし、ポートも変えます。
 
 ```bash
 SOUNDING_DIR=~/sounding-2 SOUNDING_INSTANCE=sounding-2 SOUNDING_PORT=8081 \
@@ -144,9 +178,6 @@ docker compose exec sounding-worker python -m sounding show-digest [ID]         
 - 動きがない日も「動きなし」のダイジェストを作ります（届かないのが故障か静かな日かを区別するため）。LLM が無効、ジョブの失敗、予算超過で要約しなかった会話があるときは、その旨が健康状態の節に出ます。
 - 同じ期間は**その場で作り直します**（ID は同じ、選別と本文を再計算、配信の記録には触れない）。このため、その日の定時より前に手動で `digest --once` を実行すると、前日のダイジェストを作り直します。
 - リンクは `PUBLIC_BASE_URL` を基にします（Web UI は下の「Web UI（段 3）」）。作ったダイジェストの送り方は下の「配信（段 3）」です。`--no-deliver` を付けると作るだけで何も送りません。
-
-- `FETCH_CONTACT` は、IETF の匿名 IMAP のパスワードと、RSS 取得時の User-Agent に入ります（IETF の案内どおり）。
-- フィードの URL は指定されたとおりに取得します。記事のページはたどらないので、robots.txt は参照しません。
 
 ## 配信（段 3）
 
@@ -273,12 +304,19 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 - その時刻にマシンが起きている必要があります（macOS ではスリープを切るか `pmset repeat wake` を使う）。
 - ログを時々見てください。失敗はそこにしか出ません。
 
+## 質問・不具合・脆弱性
+
+- 質問と不具合は [GitHub Issues](https://github.com/pathvector-studio/sounding/issues) へ（日本語でも英語でも）。`.env` の中身・API キー・webhook の URL・ログに出たアドレスは貼らないでください。版は `docker compose exec sounding-worker cat /app/VERSION` で分かります。
+- 脆弱性は Issue にせず、[SECURITY.md](SECURITY.md) の手順で非公開で知らせてください。
+- 個人の趣味のプロジェクトなので、返事や修正の時期は約束できません。
+
 ## 開発に参加する
 
-- 最初に [AGENTS.md](AGENTS.md)（方針・確定済みの判断・ルール）と [LOCAL_DEV.md](LOCAL_DEV.md)（秘密の置き場所）を読む
-- clone したら `git config core.hooksPath .githooks`（個人情報・秘密の形をした値をコミット前に検査する）
+[CONTRIBUTING.md](CONTRIBUTING.md) を読んでください（手元の準備、テスト、PR の約束事）。
+
+- 方針・確定済みの判断・ルールは [AGENTS.md](AGENTS.md)、秘密の置き場所は [LOCAL_DEV.md](LOCAL_DEV.md)
 - 進め方は [specs/agent-workflow.md](specs/agent-workflow.md)、リリースは [RELEASING.md](RELEASING.md)、変更履歴は [CHANGELOG.md](CHANGELOG.md)
-- 紹介サイト（`sounding.pathvector.dev`）はこのリポジトリの `site/` に置く予定
+- 紹介サイト（`sounding.pathvector.dev`）はこのリポジトリの `site/`
 
 ### 「現在地」の評価セット（開発用）
 
