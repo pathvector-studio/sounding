@@ -50,7 +50,7 @@ scripts/drill-restore-upgrade.sh restore --keep          # 終わっても消さ
 [新規インストールのスモーク](fresh-install-smoke.md)と同じ。Sounding 自身は外に接続しない（`LLM_PROVIDER=none`、IETF なし、フィードと受け手は使い捨てコンテナの 127.0.0.1）。`install.sh` の取得元はこのリポジトリ（`file://`）。イメージのビルドだけがベースイメージと Python のパッケージを取りに行く。インスタンス名・ポート・イメージ名は毎回別で、ほかのインスタンスには触らない。
 
 ## 限界（確かめないこと）
-- **migration で列が変わる更新**：指紋は全行の `row_to_json` の md5 なので、列を足す・変える migration が入ると、データが保たれていても `upgrade` は「指紋が違う」で止まる。そのときは前後の出力（行数）と、migration が意図したとおりかを人が見て判断し、必要ならこの比べ方を版に合わせて直す。v0.1.0 → 現行 main は migration の差がない（`backend/alembic/versions` が同じ）ので、今回の `upgrade` は「migration が進む更新」を試していない。
+- **migration で列が変わる更新**：指紋は全行の `row_to_json` の md5 なので、列を足す・変える migration が入ると、データが保たれていても `upgrade` は「指紋が違う」で止まる。そのときは前後の出力（行数）と、migration が意図したとおりかを人が見て判断し、必要ならこの比べ方を版に合わせて直す。v0.1.0 → 現行 main は migration の差がない（`backend/alembic/versions` が同じ）ので、今回の `upgrade` は「migration が進む更新」を試していない。`VERSION` も両方 0.1.0（main は未リリース）なので、版の表示が変わることも試していない。
 - 種のデータは RSS 1 件とダイジェスト 1 件・webhook の送信 1 件だけ。IETF の会話・「現在地」（`conversation_states`）・LLM 呼び出しの行は 0 件のまま比べている（表があり、空のまま保たれることだけ）。
 - 種を入れるのは今のブランチの `smoke-fresh-install-driver.py`。旧版の CLI の出力が変わっていると `upgrade` の段 1 で止まる。
 - 旧版へ戻す（ダウングレード）経路は試さない。README のとおり migration は前に進むだけで、戻すときはバックアップから復元する（`restore` の段がそれ）。
