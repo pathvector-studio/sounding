@@ -2,7 +2,7 @@
 
 [specs/eval-set.md](../specs/eval-set.md) の段 B（受け入れ基準 6・7）で、利用者が自分のキーで `python -m sounding.evalset run` を回すときの手順。開発用で、Sounding の運用には要らない。
 
-> **まだ回さない。** spec の承認、要判断 1〜5、段 A の PR に書いた仮の決め事、ケースの正解の確認（要判断 4）が済んでからにする。これらで採点の規則やケースが変わると、記録とベースラインを取り直すことになる。
+> spec・要判断 1〜5・段 A の仮の決め事 5 点・ケースの正解は 2026-12-31 に承認済み（[specs/eval-set-decisions.md](../specs/eval-set-decisions.md)）。回してよい。採点の規則やケースをあとで変えたら、記録とベースラインを取り直す。
 
 ## 何が外に出るか
 - `run` は**設定した LLM 事業者（Anthropic / OpenAI、または `LLM_API_BASE` の互換サーバー）に、ケースの本文・送信者の表示名・件名・イベントと、本番と同じ system プロンプトを送る**。外部送信であり、費用がかかる。
@@ -84,9 +84,11 @@ uv run python -m sounding.evalset compare eval/runs/<版数>/<モデル>.json --
 1. `prompts/` の根拠の規則を消すなど、文言を悪くする。
 2. `state.py` の `STATE_PROMPT_VERSION` を仮の版数（例：`state-v1-worse`）にし、`check` が出す指紋を `KNOWN_FINGERPRINTS` に足す。
 3. `scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 2 --out /tmp/eval-worse.json`（`eval/runs/` に書かない）。
-4. `compare /tmp/eval-worse.json --version state-v1` で元の版数のベースラインと比べ、回帰として報告されることを確かめる。`--version` を付けないと記録と同じ版数（ここでは仮の版数）のベースラインを探す（既定の比較先は段 A で仮に置いたもの。下の「未決」）。
+4. `compare /tmp/eval-worse.json --version state-v1` で元の版数のベースラインと比べ、回帰として報告されることを確かめる。`--version` を付けないと記録と同じ版数（ここでは仮の版数）のベースラインを探す（既定の比較先は同じ版数・同じモデル。2026-12-31 に決定）。
 5. `git restore` で戻す。
 
 ## 未決（決まったらここも直す）
-- 段 A の仮の決め事 5 点（判断の資料は [specs/eval-set-decisions.md](../specs/eval-set-decisions.md)。`positions` の形、`not_agreed` の判定、`agreed_range` を点に入れるか、URL を読み込みで落とすか、`compare` の既定の比較先）。`agreed_range` の扱いが変わると、記録とベースラインの点の欄も変わる（形式の検査は採点器の点の名前に従う）。
-- ケースの正解の確認（要判断 4）、記録がない版数を CI で落とすか（要判断 3）、揺れを見る `--repeat` を入れるか（spec「決めたこと」。段 B で実測してから）。
+- 揺れを見る `--repeat` を入れるか（spec「決めたこと」。段 B で実測してから）。
+- 記録がない版数で CI を落とす検査（要判断 3 は (a) に決定）は、段 B の記録とベースラインが入ってから有効にする。
+
+段 A の仮の決め事 5 点、ケースの正解の確認（要判断 4）、要判断 3 は 2026-12-31 に決定（[specs/eval-set-decisions.md](../specs/eval-set-decisions.md)）。

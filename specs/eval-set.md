@@ -1,6 +1,6 @@
 # 評価セットとプロンプトの回帰テスト（eval-set）
 
-> 状態: **案**（承認待ち、2026-12-22）。`specs/roadmap.md` の目標 1（「現在地」の質）と `docs/DESIGN.md` 6 章「評価」を具体化する。前提は段 2 の「現在地」の生成（`specs/phase2.md`、`backend/sounding/state.py`・`backend/sounding/prompts/`）。バックログの `eval-set`。拡張 1（`ext-datatracker`）はこれのあと。
+> 状態: **承認済み**（2026-12-31。案は 2026-12-22。推奨の一式で承認：要判断 1〜5 は (a)、段 A の仮の決め事 5 点も (a)、合成ケース 8 件の正解を確認済み。下の「決めたこと」）。`specs/roadmap.md` の目標 1（「現在地」の質）と `docs/DESIGN.md` 6 章「評価」を具体化する。前提は段 2 の「現在地」の生成（`specs/phase2.md`、`backend/sounding/state.py`・`backend/sounding/prompts/`）。バックログの `eval-set`。拡張 1（`ext-datatracker`）はこれのあと。
 
 ## 目的
 「現在地」のプロンプト・スキーマ・前処理・モデルを変えたときに、**質が上がったのか下がったのかを数字で言えるようにする**。決着の付いたスレッドと、その「正解の現在地」を評価セットとして持ち、生成結果を決まった規則で採点して、前回の基準（ベースライン）と比べる。
@@ -144,6 +144,15 @@ steps:
 - **置き場所は `backend/eval/`**（パッケージの外、テストの外）。ケースは本番のイメージに入れる必要がない。採点器と実行器は `backend/sounding/evalset.py`（実行器が `state.py` と DB を使うため、パッケージの中）。利用者向けの `python -m sounding` には足さない（開発用）。
 - **費用の見込み**（段 B）：8 ケース・延べ約 9 回の main 呼び出し、1 回あたり入力 5 千・出力（思考を含む）2 千トークンとすると、`claude-opus-5-5` の単価で 1 回の実行が $1 前後。実行ごとの上限は既定 $2。
 - 新しい依存は足さない（YAML は既存の `pyyaml`、スキーマの検査は `llm/base.py` の小さな検査を使う）。
+
+2026-12-31 承認（推奨の一式。資料は `specs/eval-set-decisions.md`）：
+- 要判断 1〜5 はすべて (a)。
+- `positions` は立場ごとの名前の組（グループ）の形。点は名前が出るかだけを見る（組み分けは見ない）。
+- `not_agreed`：`agreed` の論点の 2 規則のまま。`agreed` 欄の項目は、引いた ref が**すべて** 1 つのグループの中なら必須の検査で不合格。実モデルですり抜けが出たら再検討する。
+- `agreed_range`（`agreed_min` / `agreed_max`）は参考の 1 点。回帰の判定には使わない。
+- URL はどのドメインでも読み込みで拒否する。
+- `compare` の既定の比較先は、記録と同じ版数・同じモデルのベースライン。別の版数は `--version`。
+- 合成ケース 8 件の正解を確認済み。`author-will-change` は `agreed` と `leaning` を許す。`adoption-no-consensus` の不採択の決着は `agreed`。
 
 ## 要判断
 1. **リポジトリのケースの出どころ**
