@@ -1,0 +1,133 @@
+"""Stage B end to end without a key: ``evalset run`` with the real OpenAIProvider against a local mock server.
+
+``test_evalset.py`` drives the runner with FakeProvider (no HTTP); ``test_llm.py`` pins the provider's
+request and the missing-usage charge one call at a time. Here the two meet: the CLI builds the provider
+from LLM_* as a real run does, the SDK talks HTTP to 127.0.0.1, and the record, the budget guard and
+the comparison report come out of that. Nothing leaves the machine.
+"""
+
+import json
+from decimal import Decimal
+
+import httpx2
+import pytest
+from sqlalchemy import text
+
+from sounding import evalset as ev
+from sounding.db import get_engine
+from sounding.evalmock import MockLLMServer
+from sounding.llm import Usage, estimate_cost, pricing
+
+CASES = ev.load_cases()
+STEPS = sum(len(c.steps) for c in CASES)
+MODEL = "gemini-4-hydrogen"  # no price in the table: costed at the dearest known prices, as a real Gemini run is
+
+
+@pytest.fixture
+def eval_env(session, monkeypatch):
+    from sounding.config import get_settings
+
+    url = get_settings().database_url.get_secret_value()
+    monkeypatch.setenv("EVAL_DATABASE_URL", url)
+    monkeypatch.setenv("DATABASE_URL", url)
+    for k in ("LLM_MAX_OUTPUT_TOKENS", "LLM_MODEL_CHEAP", "LLM_DAILY_BUDGET_USD"):
+        monkeypatch.delenv(k, raising=False)
+    pricing._warned.clear()
+
+    def point_at(server):
+        monkeypatch.setenv("LLM_PROVIDER", "openai")
+        monkeypatch.setenv("LLM_API_KEY", "mock-not-a-key-0123456789")
+        monkeypatch.setenv("LLM_API_BASE", server.base_url)
+        monkeypatch.setenv("LLM_MODEL_MAIN", MODEL)
+    return point_at
+
+
+def _baseline_from(record, path):
+    path.write_text(json.dumps({record["prompt_version"]: {record["model"]: ev.baseline_entry(record)}}), encoding="utf-8")
+
+
+def test_full_run_with_usage_through_http_to_a_report(eval_env, tmp_path, capsys):
+    out, baseline, report = tmp_path / "run.json", tmp_path / "baseline.json", tmp_path / "report.txt"
+    with MockLLMServer(CASES, usage=True) as server:
+        eval_env(server)
+        assert ev.main(["run", "--out", str(out)]) == 0
+    assert len(server.requests) == STEPS
+    body = server.requests[0]
+    assert set(body) == {"model", "messages", "response_format", "max_completion_tokens"}
+    assert body["model"] == MODEL and body["max_completion_tokens"] == 16000
+
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert (record["provider"], record["model"]) == ("openai", MODEL)
+    assert record["totals"]["failed_cases"] == 0 and record["totals"]["points"] == record["totals"]["max"]
+    assert Decimal("0") < Decimal(record["cost_usd"]) < Decimal("2")
+    assert ev.validate_record(record, {c.id: c for c in CASES}) == []
+    assert "mock-not-a-key" not in out.read_text(encoding="utf-8")
+    assert ev.main(["rescore", str(out)]) == 0
+
+    assert ev.main(["compare", str(out), "--baseline", str(baseline)]) == 2  # first run: candidate entry
+    _baseline_from(record, baseline)
+    assert ev.main(["validate", str(out), "--baseline", str(baseline)]) == 0
+    assert ev.main(["compare", str(out), "--baseline", str(baseline), "--report", str(report)]) == 0
+    text = report.read_text(encoding="utf-8")
+    assert f"provider openai, cost ${record['cost_usd']}" in text
+    assert text.rstrip().endswith(f"no regression against ({record['prompt_version']}, {MODEL})")
+    assert "not like for like" not in text
+    printed = capsys.readouterr().out
+    assert f"cost: ${record['cost_usd']}" in printed and "time: " in printed
+
+
+def test_no_usage_replies_stop_the_run_at_the_budget_and_the_report_says_so(eval_env, tmp_path, capsys, caplog):
+    """A server without ``usage`` (docs/eval-run.md, Gemini example): each call is charged the whole output
+    limit at the dearest prices (~$0.33 at 16000 tokens), so ``--budget-usd 2`` stops before every case
+    has run. The partial record is valid but not a baseline: the report flags it."""
+    good, out = tmp_path / "good.json", tmp_path / "partial.json"
+    baseline, report = tmp_path / "baseline.json", tmp_path / "report.txt"
+    with MockLLMServer(CASES, usage=True) as server:
+        eval_env(server)
+        assert ev.main(["run", "--out", str(good)]) == 0
+    _baseline_from(json.loads(good.read_text(encoding="utf-8")), baseline)
+
+    with get_engine().begin() as conn:  # run refuses a used database: empty it as the session fixture does
+        conn.execute(text("TRUNCATE selections, deliveries, digests, item_summaries, conversation_states, llm_calls, "
+                          "job_runs, events, items, conversations, sources RESTART IDENTITY CASCADE"))
+
+    with MockLLMServer(CASES, usage=False) as server, caplog.at_level("WARNING"):
+        eval_env(server)
+        assert ev.main(["run", "--out", str(out), "--budget-usd", "2"]) == 1
+    assert any("no usage" in r.getMessage() for r in caplog.records)
+    assert "mock-not-a-key" not in caplog.text
+
+    record = json.loads(out.read_text(encoding="utf-8"))
+    sent = len(server.requests)
+    assert 0 < sent < STEPS
+    not_run = [c["not_run"] for c in record["cases"] if c["not_run"]]
+    assert not_run and all(r in ("budget", "skipped:budget_exceeded", "failed:budget_exceeded") for r in not_run), not_run
+    assert "budget" in not_run  # whole cases left out before anything was sent
+    cost = Decimal(record["cost_usd"])
+    per_call = estimate_cost("openai", MODEL, Usage(0, 16000))
+    assert Decimal("2") <= cost < Decimal("2") + 2 * per_call  # stops at the budget, overshooting by at most the call in flight
+    assert ev.validate_record(record, {c.id: c for c in CASES}) == []
+
+    assert ev.main(["compare", str(out), "--baseline", str(baseline), "--report", str(report)]) == 1
+    text = report.read_text(encoding="utf-8")
+    assert "not like for like" in text and "failed cases: " in text and "(budget)" in text
+    capsys.readouterr()
+
+
+def test_no_usage_run_completes_with_the_documented_budget(eval_env, tmp_path):
+    """docs/eval-run.md recommends --budget-usd 4 for a server that may omit usage: all cases fit."""
+    out = tmp_path / "run.json"
+    with MockLLMServer(CASES, usage=False) as server:
+        eval_env(server)
+        assert ev.main(["run", "--out", str(out), "--budget-usd", "4"]) == 0
+    assert len(server.requests) == STEPS
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["totals"]["failed_cases"] == 0 and Decimal(record["cost_usd"]) < Decimal("4")
+
+
+def test_mock_server_refuses_requests_past_the_cases():
+    with MockLLMServer(CASES[:1], usage=True) as server:
+        r = httpx2.post(server.base_url + "/chat/completions",
+                        json={"model": "m", "messages": [{"role": "user", "content": "no refs"}]})
+        assert r.status_code == 500
+        assert httpx2.post(server.base_url + "/other", json={}).status_code == 404
