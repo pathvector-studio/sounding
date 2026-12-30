@@ -105,12 +105,12 @@ def test_no_usage_replies_stop_the_run_at_the_budget_and_the_report_says_so(eval
     assert "budget" in not_run  # whole cases left out before anything was sent
     cost = Decimal(record["cost_usd"])
     per_call = estimate_cost("openai", MODEL, Usage(0, 16000))
-    assert Decimal("2") <= cost < Decimal("2") + 2 * per_call  # stops at the budget, overshooting by at most the call in flight
+    assert Decimal("2") <= cost < Decimal("2") + 2 * per_call  # stops at the budget; only the last call before the check overshoots it
     assert ev.validate_record(record, {c.id: c for c in CASES}) == []
 
     assert ev.main(["compare", str(out), "--baseline", str(baseline), "--report", str(report)]) == 1
-    text = report.read_text(encoding="utf-8")
-    assert "not like for like" in text and "failed cases: " in text and "(budget)" in text
+    written = report.read_text(encoding="utf-8")
+    assert "not like for like" in written and "failed cases: " in written and "(budget)" in written
     capsys.readouterr()
 
 
