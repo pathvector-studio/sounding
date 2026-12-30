@@ -788,6 +788,19 @@ def test_digest_not_found_and_no_digest_means_no_rows(session, sf, hook):
     assert session.scalar(select(func.count()).select_from(Delivery)) == 0 and hook.n == 0
 
 
+def test_a_failed_delivery_is_logged_as_a_warning_and_a_sent_one_as_info(session, sf, monkeypatch, caplog):
+    """Operators find failures with `docker compose logs | grep -E "WARNING|ERROR"` (docs/operations.md)."""
+    caplog.set_level(logging.INFO, logger="sounding.deliver")
+    use_hook(monkeypatch, 500, 204)
+    d = mkdigest(session)
+    assert deliver_digest(sf, webhook_cfg(), d.id) == "webhook=failed(http_500)"
+    assert deliver_digest(sf, webhook_cfg(), d.id) == "webhook=sent"
+    recs = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "sounding.deliver"]
+    assert ("WARNING", f"digest {d.id}: webhook delivery failed (http_500), attempts=1") in recs
+    assert ("INFO", f"digest {d.id}: webhook delivery sent") in recs
+    assert WEBHOOK.split("/")[-1] not in caplog.text
+
+
 def test_unknown_channel_names_are_ignored_with_a_warning(session, sf, hook, caplog):
     d = mkdigest(session)
     assert deliver_digest(sf, cfg(delivery_channels="webhook,pigeon"), d.id) == "webhook=sent"
