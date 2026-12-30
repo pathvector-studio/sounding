@@ -357,6 +357,32 @@ def test_static_css_and_healthz(tmp_path):
 def test_healthz_and_static_need_no_session_even_with_password(tmp_path):
     c = client(tmp_path)
     assert c.get("/healthz").status_code == 200 and c.get("/static/style.css").status_code == 200
+    assert c.get("/readyz").status_code == 200
+
+
+def test_readyz_is_503_without_details_when_the_database_cannot_be_read(tmp_path, caplog):
+    """/healthz stays 200 (liveness); /readyz says the database is not readable, logs it once, and recovers."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    broken = sessionmaker(bind=create_engine("postgresql+psycopg://nobody:secret-pw@127.0.0.1:1/none", connect_args={"connect_timeout": 2}))
+    state = {"down": True}
+    good = get_session_factory()
+
+    def factory():
+        return broken() if state["down"] else good()
+
+    app = create_app(make_settings(tmp_path), factory)
+    c = TestClient(app, base_url=BASE, follow_redirects=False)
+    assert c.get("/healthz").status_code == 200
+    for _ in range(3):
+        r = c.get("/readyz")
+        assert r.status_code == 503 and r.text == "not ready"
+    warnings = [r.getMessage() for r in caplog.records if r.name == "sounding.web" and r.levelname == "WARNING" and "readyz" in r.getMessage()]
+    assert warnings == ["readyz: database not readable (OperationalError)"]  # once, type name only
+    assert "secret-pw" not in caplog.text
+    state["down"] = False
+    assert c.get("/readyz").status_code == 200 and c.get("/readyz").text == "ok"
 
 
 # --- login ---------------------------------------------------------------------------------------
@@ -672,7 +698,7 @@ def test_compose_web_gets_no_worker_secrets():
     for key in ("SESSION_SECRET", "WEB_PASSWORD_HASH", "PUBLIC_BASE_URL", "DATABASE_URL", "PROFILE_PATH"):
         assert key in env, key
     assert web["command"] == ["python", "-m", "sounding.web"]
-    assert "/healthz" in " ".join(web["healthcheck"]["test"])
+    assert "/readyz" in " ".join(web["healthcheck"]["test"])  # unhealthy when the database cannot be read
     assert "./config:/app/config:ro" in web["volumes"]
     # the worker is the one that gets everything
     assert compose["services"]["sounding-worker"]["env_file"] == ".env"

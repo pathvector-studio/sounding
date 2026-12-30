@@ -221,7 +221,7 @@ WEB_PASSWORD_HASH='scrypt$32768$8$1$<salt>$<hash>'
 - 空のままなら**ログインなし**です。起動時に警告をログに出し、すべてのページの上部に帯を出します。Tailscale や Cloudflare Access のような外側の認証の内側でだけ使ってください（公開のしかたは次の「公開のしかた」）。
 - ログインすると 30 日有効なセッション Cookie（`HttpOnly`、`SameSite=Lax`、`PUBLIC_BASE_URL` が https のとき `Secure`）が発行されます。失敗が 5 回続くと、そのクライアントアドレスからの試行は 429 で待たされます（待ち時間は 2 秒から倍々、最大 15 分。web を再起動すると忘れます）。
 - `SESSION_SECRET` は 32 バイト以上で、`change-me` のままだと web は起動を拒否します（`openssl rand -hex 32`）。
-- `GET /healthz`（`ok` だけ）、`/static/`、Atom フィードはログイン不要で、そのほかのページと `/api/` はログインが必要です。API は読み取り専用の JSON です（`/api/digests`、`/api/digests/latest`、`/api/digests/{id}`、`/api/conversations/{id}`、`/api/status`）。
+- `GET /healthz`（プロセスが応答すれば `ok`）、`GET /readyz`（DB を読めれば `ok`、読めなければ `503`。compose の web のヘルスチェックはこちら）、`/static/`、Atom フィードはログイン不要で、そのほかのページと `/api/` はログインが必要です。API は読み取り専用の JSON です（`/api/digests`、`/api/digests/latest`、`/api/digests/{id}`、`/api/conversations/{id}`、`/api/status`）。
 - **Atom フィード**：状態ページに URL（`PUBLIC_BASE_URL/feed/<トークン>.atom`）が出ます。トークンは `SESSION_SECRET` から作るので、知っている人は誰でも読めます。公開しないでください。`SESSION_SECRET` を変えると URL も変わります。最新 20 件のダイジェストを要約テキストで載せます。
 
 ## 公開のしかた
@@ -311,6 +311,10 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 - cron は `~` を展開しません。絶対パスで書きます。
 - その時刻にマシンが起きている必要があります（macOS ではスリープを切るか `pmset repeat wake` を使う）。
 - ログを時々見てください。失敗はそこにしか出ません。
+
+## 運用チェック
+
+動いているかの日次確認（コンテナのヘルス、`/readyz`、`status`、ログの `WARNING` / `ERROR`）、ログの読み方、配信の失敗の直し方、異常時の切り分け順は [docs/operations.md](docs/operations.md) にあります。
 
 ## 質問・不具合・脆弱性
 
