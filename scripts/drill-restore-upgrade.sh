@@ -215,6 +215,8 @@ check_served() {  # the web UI (read-only role) serves the seeded digest and the
 backup() {
   step "backup: scripts/backup.sh, then scripts/restore.sh --check"
   (cd "$dir" && BACKUP_DIR="$backups" scripts/backup.sh)
+  # Snapshot names are UTC timestamps (no spaces), so a plain ls is safe here (as in backup.sh).
+  # shellcheck disable=SC2012
   snap="$(ls -1d "$backups"/2*Z | tail -n 1)"
   (cd "$dir" && scripts/restore.sh --check "$snap")
 }
