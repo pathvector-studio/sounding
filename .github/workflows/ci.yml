@@ -92,7 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh
+      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh scripts/drill-restore-upgrade.sh
       - name: A prepare-only install writes the env file and the profile
         env:
           SOUNDING_DIR: ${{ runner.temp }}/sounding

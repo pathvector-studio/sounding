@@ -370,8 +370,12 @@ def _deliver_one(
         row.last_attempt_at = datetime.now(UTC)
         row.status = "failed" if err else "sent"
         row.error = err
+        attempts = row.attempts
         s.commit()
-    log.info("digest %d: %s delivery %s", digest_id, channel, f"failed ({err})" if err else "sent")
+    if err:  # WARNING so that `docker compose logs | grep -E "WARNING|ERROR"` finds it (docs/operations.md)
+        log.warning("digest %d: %s delivery failed (%s), attempts=%d", digest_id, channel, err, attempts)
+    else:
+        log.info("digest %d: %s delivery sent", digest_id, channel)
     return f"failed({err})" if err else "sent"
 
 
