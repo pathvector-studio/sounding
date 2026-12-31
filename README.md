@@ -44,7 +44,7 @@
 
 ## 開発状況
 
-**プレビュー版（v0.x）**。MVP の段 4（インストール・公開モード・バックアップ・紹介サイト）まで実装済みで、最初のリリースは v0.1.0 です。0.x のあいだは、壊す変更が MINOR の版で入ることがあります（その場合は [CHANGELOG.md](CHANGELOG.md) の Upgrade notes に手順を書きます）。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。紹介サイトは https://sounding.pathvector.dev です。
+**プレビュー版（v0.x）**。MVP の段 4（インストール・公開モード・バックアップ・紹介サイト）まで実装済みで、最新のリリースは v0.2.0 です。0.x のあいだは、壊す変更が MINOR の版で入ることがあります（その場合は [CHANGELOG.md](CHANGELOG.md) の Upgrade notes に手順を書きます）。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。紹介サイトは https://sounding.pathvector.dev です。
 
 | ドキュメント | 内容 |
 |---|---|
@@ -114,7 +114,7 @@ LLM が `none` のままだと、会話は件名とリンクに「（まだ要�
 
 ### 手で入れる
 
-`install.sh` を使わないときは、最新のリリースタグを clone し（`git clone --branch v0.1.0 https://github.com/pathvector-studio/sounding.git`。タグは [Releases](https://github.com/pathvector-studio/sounding/releases) で確かめる。`main` は未リリースの変更を含みます）、そのディレクトリで次を行います。
+`install.sh` を使わないときは、最新のリリースタグを clone し（`git clone --branch v0.2.0 https://github.com/pathvector-studio/sounding.git`。タグは [Releases](https://github.com/pathvector-studio/sounding/releases) で確かめる。`main` は未リリースの変更を含みます）、そのディレクトリで次を行います。
 
 1. `cp .env.example .env` し、`chmod 600 .env`。`POSTGRES_PASSWORD`・`WEB_DB_PASSWORD`・`SESSION_SECRET`・`IDENTITY_SECRET` をそれぞれ `openssl rand -hex 32` の出力に置き換える（`IDENTITY_SECRET` は最初の起動のあとは変えない）。`FETCH_CONTACT` に連絡先のメールアドレスを書く
 2. `cp config/profile.example.yaml config/profile.yaml` し、追いたい WG・リスト・フィードを書く
