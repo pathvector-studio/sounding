@@ -35,7 +35,7 @@
     <thead><tr><th>{{ t.channel }}</th><th>{{ t.state }}</th><th>{{ t.last_attempt }}</th><th>{{ t.attempts }}</th><th>{{ t.error }}</th></tr></thead>
     <tbody>
     {% for d in info.deliveries %}
-      <tr><td>{{ d.channel }}</td><td>{{ d.status }} (<a href="/digests/{{ d.digest_id }}">#{{ d.digest_id }}</a>)</td><td>{{ (d.last_attempt_at|dt) or t.never }}</td><td>{{ d.attempts }}</td><td>{{ d.error or t.none }}</td></tr>
+      <tr><td>{{ d.channel }}</td><td>{{ d.status }} (<a href="/digests/{{ d.digest_id }}">#{{ d.digest_id }}</a>)</td><td>{{ (d.last_attempt_at|dt) or t.never }}</td><td>{{ d.attempts }}</td><td>{{ d.error or t.none }}{% if d.gave_up %} ({{ t.gave_up }}){% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
