@@ -331,7 +331,7 @@ def test_anthropic_refusal_and_max_tokens_fail_with_usage(sf, stop, code):
     assert "SECRET-EXPLANATION" not in json.dumps([row.error])
 
 
-@pytest.mark.parametrize("status,code", [(429, "rate_limited"), (500, "http_500"), (401, "http_401"), (400, "http_400"), (403, "http_403"), (404, "http_404"), (529, "http_529")])
+@pytest.mark.parametrize("status,code", [(429, "rate_limited"), (500, "http_500"), (401, "auth"), (400, "http_400"), (403, "auth"), (404, "http_404"), (529, "http_529")])
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
 def test_http_errors_map_to_fixed_codes(sf, kind, status, code):
     secret_echo = "echoed prompt USER and key " + KEY
@@ -372,6 +372,38 @@ def test_billing_refusals_map_to_billing(sf, kind, status, body):
     (400, {"error": {"message": "messages: field required", "type": "invalid_request_error"}}, "http_400"),
 ])
 def test_ordinary_errors_are_not_billing(sf, status, body, code):
+    with pytest.raises(LLMError) as ei:
+        client(_provider("openai", lambda req: httpx2.Response(status, json=body)), sf).complete(**CALL)
+    assert ei.value.code == code
+
+
+AUTH_REPLIES = [
+    # Gemini: a bad key is 400 INVALID_ARGUMENT with the reason in details (list body)
+    (400, [{"error": {"code": 400, "message": "API key not valid. " + KEY, "status": "INVALID_ARGUMENT",
+                      "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID"}]}}]),
+    (400, {"error": {"message": "x", "type": "invalid_request_error", "code": "invalid_api_key"}}),
+    (401, {"error": {"message": "Incorrect API key provided", "type": "invalid_request_error", "code": "invalid_api_key"}}),
+    (401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}),
+    (403, [{"error": {"code": 403, "message": "Permission denied", "status": "PERMISSION_DENIED"}}]),
+]
+
+
+@pytest.mark.parametrize("status,body", AUTH_REPLIES)
+@pytest.mark.parametrize("kind", ["anthropic", "openai"])
+def test_rejected_keys_map_to_auth(sf, kind, status, body):
+    with pytest.raises(LLMError) as ei:
+        client(_provider(kind, lambda req: httpx2.Response(status, json=body)), sf).complete(**CALL)
+    assert ei.value.code == "auth" and ei.value.__cause__ is None
+    (row,) = rows(sf)
+    assert (row.status, row.error) == ("failed", "auth")
+
+
+@pytest.mark.parametrize("status,body,code", [
+    (400, [{"error": {"code": 400, "message": "Invalid JSON payload received.", "status": "INVALID_ARGUMENT"}}], "http_400"),
+    (400, {"error": {"message": "the api key field is not a schema field", "type": "invalid_request_error"}}, "http_400"),
+    (404, {"error": {"message": "model not found", "code": "invalid_api_key"}}, "http_404"),  # only 400/401/403
+])
+def test_ordinary_errors_are_not_auth(sf, status, body, code):
     with pytest.raises(LLMError) as ei:
         client(_provider("openai", lambda req: httpx2.Response(status, json=body)), sf).complete(**CALL)
     assert ei.value.code == code
