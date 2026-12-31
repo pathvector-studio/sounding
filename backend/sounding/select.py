@@ -17,9 +17,12 @@ Period: ``[start, end)``.
 
 Conversation score (weighted sum; each component is stored in ``reasons_json``):
 ``W_MESSAGES * human messages in period + W_PARTICIPANTS * distinct author_key in period
-+ W_KEYWORDS * distinct include keywords matched + W_STATE_CHANGES * changed issues``. A changed issue is
++ W_KEYWORDS * distinct include keywords matched + W_STATE_CHANGES * changed issues
++ W_PROCESS_CHANGES * Datatracker events + W_PROCESS_MILESTONES * milestone events``. A changed issue is
 one whose status differs from the version before (new issues count); only counted when the latest
-state version for the language was created in the period.
+state version for the language was created in the period. The Datatracker events are those in the period
+about the conversation's linked drafts (``sounding.process``); milestones (adoption call, Last Call,
+publication) count again on top (docs/DESIGN.md 2.2, step 3; specs/ext-datatracker.md R21).
 
 RSS score: rule hit -> ``distinct include keywords matched * feed weight``, decided by ``rule``;
 borderline (no include and no exclude hit) -> asked of the cheap tier; yes -> ``feed weight *
@@ -40,6 +43,7 @@ from sqlalchemy.orm import Session
 
 from sounding.llm import LLMClient, LLMError
 from sounding.models import Conversation, ConversationState, Item, Selection, Source
+from sounding.process import process_changes
 from sounding.profile import Profile
 from sounding.state import _term_re
 from sounding.summaries import SummaryResult, judge_item, summarize_items
@@ -50,6 +54,8 @@ W_MESSAGES = 1.0
 W_PARTICIPANTS = 2.0
 W_KEYWORDS = 3.0
 W_STATE_CHANGES = 2.0
+W_PROCESS_CHANGES = 1.0
+W_PROCESS_MILESTONES = 2.0  # a milestone (WGLC, adoption call, publication) is worth a keyword hit in all
 LLM_YES_FACTOR = 0.5  # a yes from the LLM scores below a single keyword hit
 MAX_LLM_JUDGMENTS = 50  # per run, a runaway stop (the daily budget is the real limit)
 
@@ -131,6 +137,7 @@ def _select_conversations(
     ):
         humans.setdefault(it.conversation_id, []).append(it)  # type: ignore[arg-type]
 
+    process = process_changes(session, ids, start, end)
     out: list[_Decision] = []
     for conv, list_key in rows:
         items = humans.get(conv.id, [])
@@ -162,16 +169,20 @@ def _select_conversations(
             "participants": len({i.author_key for i in in_period if i.author_key}),
             "keywords": len(include),
             "state_changes": _state_changes(session, conv.id, language, start, end),
+            "process_changes": process.get(conv.id, (0, 0))[0],
+            "process_milestones": process.get(conv.id, (0, 0))[1],
         }
         score = (
             W_MESSAGES * comps["messages"] + W_PARTICIPANTS * comps["participants"]
             + W_KEYWORDS * comps["keywords"] + W_STATE_CHANGES * comps["state_changes"]
+            + W_PROCESS_CHANGES * comps["process_changes"] + W_PROCESS_MILESTONES * comps["process_milestones"]
         ) if admitted else 0.0
         reasons = {
             **base, "rule": rule, "components": comps,
             "weights": {
                 "messages": W_MESSAGES, "participants": W_PARTICIPANTS, "keywords": W_KEYWORDS,
-                "state_changes": W_STATE_CHANGES,
+                "state_changes": W_STATE_CHANGES, "process_changes": W_PROCESS_CHANGES,
+                "process_milestones": W_PROCESS_MILESTONES,
             },
         }
         out.append(

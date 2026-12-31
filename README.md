@@ -101,7 +101,7 @@ worker は起動直後に 1 回取得し、その後は `FETCH_INTERVAL_MINUTES`
 
 - `FETCH_CONTACT` は、IETF の匿名 IMAP のパスワードと、RSS 取得時の User-Agent に入ります（IETF の案内どおり）。
 - フィードの URL は指定されたとおりに取得します。記事のページはたどらないので、robots.txt は参照しません。
-- **IETF Datatracker**：プロファイルの `ietf.working_groups` の各 WG と `ietf.drafts` の各前方一致について、Datatracker の読み取り API（認証なし、`IETF_DATATRACKER_BASE`）から draft の版数・題名・状態だけを取得ごとに読みます（要旨や人の情報は取りません）。リクエストは 1 回の取得でおおむね「WG と前方一致の数＋1」本です。前回との差（改版・WG / IESG の状態の変化）がダイジェストの「手続きの更新」に載り、同じ出来事の通知メールとは 1 行にまとまります。追跡を始めた最初の取得では記録だけで、何も載りません。`draft-ietf-` のような短すぎる前方一致は取得しません。止めるときは `.env` に `IETF_DATATRACKER=off`。429 / 503 が返ったらその回の残りは取りに行かず、`Retry-After` の時刻まで待ちます。
+- **IETF Datatracker**：プロファイルの `ietf.working_groups` の各 WG と `ietf.drafts` の各前方一致について、Datatracker の読み取り API（認証なし、`IETF_DATATRACKER_BASE`）から draft の版数・題名・状態だけを取得ごとに読みます（要旨や人の情報は取りません）。リクエストは 1 回の取得でおおむね「WG と前方一致の数＋1」本です。前回との差（改版・WG / IESG の状態の変化）がダイジェストの「手続きの更新」に載り、同じ出来事の通知メールとは 1 行にまとまります。追跡を始めた最初の取得では記録だけで、何も載りません（IANA の審査の状態は記録だけで載せません）。件名（かその会話の I-D の通知）に draft 名がある会話には、その draft のいまの位置（例 `[In WG Last Call] draft-…-04`）がダイジェストと会話ページに出て、Datatracker 上の変化があった会話は選別の点数が上がります。`draft-ietf-` のような短すぎる前方一致は取得しません。止めるときは `.env` に `IETF_DATATRACKER=off`。429 / 503 が返ったらその回の残りは取りに行かず、`Retry-After` の時刻まで待ちます。
 
 `FETCH_CONTACT` などを `.env` にあとから書いたときは、`docker compose up -d` で worker を作り直します（`restart` では `.env` を読み直しません）。`config/profile.yaml` だけを変えたときは `docker compose restart sounding-worker` で足ります。
 

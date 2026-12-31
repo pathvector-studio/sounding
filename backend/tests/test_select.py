@@ -170,7 +170,8 @@ def test_score_order_and_max_threads_cut(session, sf, digest):
     got = rows(session, "conversation")
     assert got[busy.conversation_id].score == 3 * sel.W_MESSAGES + 3 * sel.W_PARTICIPANTS
     assert got[busy.conversation_id].reasons_json["components"] == {
-        "messages": 3, "participants": 3, "keywords": 0, "state_changes": 0}
+        "messages": 3, "participants": 3, "keywords": 0, "state_changes": 0, "process_changes": 0,
+        "process_milestones": 0}
     q = got[quiet.conversation_id]
     assert not q.included and q.reasons_json["cut"] == "max_threads" and q.reasons_json["rule"] == "working_group"
     assert res.counts["conversation_candidates"] == 3 and res.counts["conversations_included"] == 2

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from sounding.config import Settings
 from sounding.models import Conversation, ConversationState, Delivery, Digest, Event, Item, JobRun, Selection, Source
+from sounding.process import process_views
 from sounding.safe import clean_body, clean_url, mask_deep as _mask  # noqa: F401 - re-exported for the web package
 from sounding.text import mask_addresses
 
@@ -81,11 +82,22 @@ def _state_view(row: ConversationState) -> dict[str, Any]:
         "status_line": st["status_line"], "issues": st["issues"], "agreed": st["agreed"],
         "open_questions": st["open_questions"], "next": st["next"],
         "changed_since_last": mask_addresses(row.changed_since_last) if row.changed_since_last else None,
-        "sources": sources,
+        "sources": sources, "process_state": _process_state(st),
     }
 
 
-def conversation_detail(session: Session, conversation_id: int, language: str) -> dict[str, Any] | None:
+def _process_state(st: dict[str, Any]) -> dict[str, Any] | None:
+    ps = st.get("process_state")
+    if not isinstance(ps, dict) or not ps.get("state"):
+        return None
+    return {"doc": ps.get("doc"), "state": ps.get("state"), "since": ps.get("since")}
+
+
+def conversation_detail(
+    session: Session, conversation_id: int, language: str, *, datatracker_base: str | None = None
+) -> dict[str, Any] | None:
+    """``process``: where the linked drafts stand now (ext-datatracker R19); empty when ``datatracker_base``
+    is None (``IETF_DATATRACKER=off``). ``state.process_state``: what it was when that version was made."""
     conv = session.get(Conversation, conversation_id)
     if conv is None:
         return None
@@ -116,6 +128,11 @@ def conversation_detail(session: Session, conversation_id: int, language: str) -
         "first_message_at": _iso(conv.first_message_at), "last_message_at": _iso(conv.last_message_at),
         "message_count": conv.message_count, "merged_into": conv.merged_into, "language": language,
         "state": _state_view(states[0]) if states else None,
+        "process": [
+            {**v, "url": clean_url(v["url"])}
+            for v in (process_views(session, [conv.id], base=datatracker_base).get(conv.id, []) if datatracker_base else [])
+            if v["state"]
+        ],
         "versions": [
             {"version": s.version, "created_at": _iso(s.created_at), "model": s.model,
              "changed_since_last": mask_addresses(s.changed_since_last) if s.changed_since_last else None}

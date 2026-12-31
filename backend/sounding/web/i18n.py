@@ -18,6 +18,8 @@ LABELS: dict[str, dict[str, Any]] = {
         "quiet": "No activity in this period (the digest ran normally).",
         "new_messages": "{n} new", "changed": "Changed since last", "no_state": "(no summary yet)",
         "participants": "Participants", "details": "Details", "latest_message": "Latest message", "open_source": "Open",
+        "since": "since {d}", "process": "Where the drafts stand (Datatracker)",
+        "process_at_version": "When this version was made: {s}",
         "health_msg": {
             "job_failed": "Job failed: {d}", "budget_skipped": "{d} conversation(s) not summarized: daily LLM budget exceeded",
             "llm_disabled": "LLM is disabled (LLM_PROVIDER=none): no summaries were made",
@@ -51,6 +53,8 @@ LABELS: dict[str, dict[str, Any]] = {
         "quiet": "この期間は動きがありませんでした（ダイジェストは正常に動いています）。",
         "new_messages": "新着 {n} 件", "changed": "前回から", "no_state": "（まだ要約なし）",
         "participants": "参加者", "details": "詳細", "latest_message": "最新のメッセージ", "open_source": "開く",
+        "since": "{d} から", "process": "draft の手続き上の位置（Datatracker）",
+        "process_at_version": "この版を作ったとき：{s}",
         "health_msg": {
             "job_failed": "ジョブが失敗: {d}", "budget_skipped": "{d} 件の会話を要約していません（LLM の日次予算超過）",
             "llm_disabled": "LLM が無効です（LLM_PROVIDER=none）。要約は作られていません",

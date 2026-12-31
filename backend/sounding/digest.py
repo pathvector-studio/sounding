@@ -13,6 +13,7 @@ scheduled time therefore rebuilds the previous digest.
     {"period": {"start", "end", "tz"}, "language", "generated_at", "quiet": bool,
      "health": [{"kind", "detail"}],
      "conversations": [{"id", "list", "subject", "state": {"version", "status_line", "changed_since_last"} | null,
+                        "process": [{"doc", "state", "since", "url"}],
                         "new_messages", "participants": [name], "score", "web_url", "latest_url"}],
      "events": [{"kind", "label", "ref", "title", "occurred_at", "url", "list", "mail_url"?}],
      "items": [{"id", "title", "url", "feed", "summary" | null}],
@@ -39,6 +40,7 @@ from sounding.llm import LLMClient
 from sounding.models import (
     Conversation, ConversationState, Digest, Event, Item, ItemSummary, JobRun, Selection, Source,
 )
+from sounding.process import process_views
 from sounding.profile import Profile
 from sounding.select import select_for_digest
 from sounding.text import mask_addresses
@@ -157,6 +159,8 @@ def _conversations(
         select(Item).where(Item.conversation_id.in_(ids), Item.is_auto.is_(False)).order_by(Item.published_at, Item.id)
     ):
         humans.setdefault(it.conversation_id, []).append(it)  # type: ignore[arg-type]
+    # where the linked drafts stand now (ext-datatracker R19); nothing once IETF_DATATRACKER=off stops refreshing it
+    process = process_views(session, ids, base=settings.ietf_datatracker_base) if settings.datatracker_enabled else {}
     out = []
     for cid in ids:
         if cid not in convs:
@@ -181,6 +185,10 @@ def _conversations(
                 "version": state.version, "status_line": mask_addresses(state.state_json["status_line"]),
                 "changed_since_last": mask_addresses(state.changed_since_last) if state.changed_since_last else None,
             },
+            "process": [
+                {"doc": v["doc"], "state": v["state"], "since": v["since"], "url": v["url"]}
+                for v in process.get(cid, []) if v["state"]
+            ],
             "new_messages": len(fresh), "participants": names[:MAX_PARTICIPANTS], "score": scores.get(cid, 0.0),
             "web_url": f"{settings.public_base_url}/conversations/{cid}", "latest_url": latest,
         })
@@ -346,7 +354,7 @@ _TEXT = {
         "title": "Sounding digest", "health": "Health", "conversations": "Active conversations",
         "events": "Procedural updates", "items": "Related articles", "quiet": "No activity in this period (the digest ran normally).",
         "new": "{n} new messages", "new1": "1 new message", "changed": "Changed since last", "no_state": "(no summary yet)", "latest": "Latest message",
-        "web": "Details", "participants": "Participants", "mail": "Mail notice",
+        "web": "Details", "participants": "Participants", "mail": "Mail notice", "since": "since {d}",
         "job_failed": "Job failed: {d}", "budget_skipped": "{d} conversation(s) not summarized: daily LLM budget exceeded",
         "llm_disabled": "LLM is disabled (LLM_PROVIDER=none): no summaries were made",
     },
@@ -354,7 +362,7 @@ _TEXT = {
         "title": "Sounding ダイジェスト", "health": "健康状態", "conversations": "動きがあった会話",
         "events": "手続きの更新", "items": "関連記事", "quiet": "この期間は動きがありませんでした（ダイジェストは正常に動いています）。",
         "new": "新着 {n} 件", "changed": "前回から", "no_state": "（まだ要約なし）", "latest": "最新のメッセージ",
-        "web": "詳細", "participants": "参加者", "mail": "通知メール",
+        "web": "詳細", "participants": "参加者", "mail": "通知メール", "since": "{d} から",
         "job_failed": "ジョブが失敗: {d}", "budget_skipped": "{d} 件の会話を要約していません（LLM の日次予算超過）",
         "llm_disabled": "LLM が無効です（LLM_PROVIDER=none）。要約は作られていません",
     },
@@ -363,6 +371,12 @@ _TEXT = {
 
 def _when(iso: str) -> str:
     return iso.replace("T", " ")[:16]
+
+
+def process_line(pr: dict[str, Any], t: dict[str, str]) -> str:
+    """``[In WG Last Call] draft-x-04 (since 2026-10-01)``: one linked draft's state, without its link."""
+    since = f" ({t['since'].format(d=pr['since'])})" if pr.get("since") else ""
+    return f"[{pr['state']}] {pr['doc']}{since}"
 
 
 def render_digest_text(body: dict[str, Any], language: str) -> str:
@@ -381,6 +395,8 @@ def render_digest_text(body: dict[str, Any], language: str) -> str:
         lines += ["", f"[{t['conversations']}]"]
         for c in body["conversations"]:
             lines += ["", f"* {c['subject']}  ({c['list']}, {t['new1'] if c['new_messages'] == 1 and 'new1' in t else t['new'].format(n=c['new_messages'])})"]
+            for pr in c.get("process") or []:
+                lines.append(f"  {process_line(pr, t)}")
             st = c.get("state")
             if st:
                 lines.append(f"  {st['status_line']}")

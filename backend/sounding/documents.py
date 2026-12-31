@@ -2,8 +2,8 @@
 
 * A document seen for the first time only gets its row: no event (decision 7 (a)), so starting to
   track a WG does not fill "Procedural updates" with every document.
-* For a known document, a higher revision makes ``ietf.id_action`` and every changed state makes one
-  event of the kind below (one per kind and comparison). ``item_id`` / ``conversation_id`` stay NULL.
+* For a known document, a higher revision makes ``ietf.id_action`` and every changed state of a type
+  ``makes_events`` accepts makes one event of the kind below (one per kind and comparison). ``item_id`` / ``conversation_id`` stay NULL.
 * ``events.dedupe_key`` (unique) keeps a second source that reports the same document, or the same
   fetch run twice, from adding a second event; inserts use ON CONFLICT DO NOTHING.
 * A document missing from a snapshot is left as it is (the snapshot may be cut at the per-source cap).
@@ -45,6 +45,12 @@ _TYPE_ORDER = ("draft", "draft-iesg", "draft-stream-ietf", "draft-rfceditor")
 
 def kind_for(state_type: str, slug: str) -> str:
     return _KIND_BY_STATE.get((state_type, slug), STATE_CHANGE)
+
+
+def makes_events(state_type: str) -> bool:
+    """Only the document, stream, IESG and RFC Editor states make events (R22). The others (IANA review,
+    IANA action, expert review, ...) are kept in ``documents`` but change too often to be procedural news."""
+    return state_type in ("draft", "draft-iesg", "draft-rfceditor") or state_type.startswith("draft-stream-")
 
 
 @dataclass
@@ -101,6 +107,8 @@ def _diff_events(
     seen_kinds: set[str] = set()
     order = {t: i for i, t in enumerate(_TYPE_ORDER)}
     for stype in sorted(snap.states, key=lambda t: (order.get(t, len(order)), t)):
+        if not makes_events(stype):
+            continue
         after = snap.states[stype]
         before = old_states.get(stype)
         if isinstance(before, dict) and before.get("slug") == after["slug"]:

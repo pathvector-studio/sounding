@@ -35,7 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sounding.config import Settings
-from sounding.digest import EVENT_LABELS, _TEXT, _lang, _when, render_digest_text
+from sounding.digest import EVENT_LABELS, _TEXT, _lang, _when, process_line, render_digest_text
 from sounding.models import Delivery, Digest
 from sounding.safe import clean_body, clean_url
 
@@ -130,6 +130,8 @@ def render_digest_html(body: dict[str, Any], language: str) -> str:
         for c in body["conversations"]:
             n = t["new1"] if c["new_messages"] == 1 and "new1" in t else t["new"].format(n=c["new_messages"])
             out.append(f"<h3>{_a(c.get('web_url'), c['subject'])}</h3><p><small>{e(c['list'])} · {e(n)}</small></p>")
+            for pr in c.get("process") or []:
+                out.append(f"<p><small>{_a(pr.get('url'), process_line(pr, t))}</small></p>")
             st = c.get("state")
             if st:
                 out.append(f"<p>{e(st['status_line'])}</p>")
@@ -285,7 +287,9 @@ def build_webhook_message(settings: Settings, body: dict[str, Any], language: st
     shown = 0
     for c in convs:
         st = c.get("state")
-        line = f"* {_shorten(c['subject'], 80)}"
+        process = c.get("process") or []
+        tag = f"[{_shorten(process[0]['state'], 40)}] " if process else ""
+        line = f"* {tag}{_shorten(c['subject'], 80)}"
         line += f" - {_shorten(st['status_line'], 160)}" if st else f" ({t['no_state']})"
         block = line + (f"\n  {c['web_url']}" if c.get("web_url") else "")
         if len(text) + 2 + len(block) + NOTE_RESERVE > budget:

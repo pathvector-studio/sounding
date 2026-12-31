@@ -395,7 +395,9 @@ def run_summarize(
         if budget_hit:
             budget_skipped.append(cid)
             continue
-        out = summarize_conversation(session_factory, client, cid, language=language, now=now)
+        out = summarize_conversation(
+            session_factory, client, cid, language=language, now=now, process=settings.datatracker_enabled
+        )
         outcomes.append(out)
         call_ids.extend(out.llm_call_ids)
         downgraded += out.downgraded

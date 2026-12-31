@@ -28,6 +28,9 @@
   <article class="card">
     <h3><a href="/conversations/{{ c.id }}">{{ c.subject }}</a></h3>
     <p class="meta">{{ c.list }} &middot; {{ t.new_messages.format(n=c.new_messages) }}{% if c.participants %} &middot; {{ t.participants }}: {{ c.participants|join(", ") }}{% endif %}</p>
+    {% for p in c.get("process") or [] %}
+    <p class="process"><span class="tag">{{ p.state }}</span> {% if p.url %}{{ link(p.url, p.doc) }}{% else %}<code>{{ p.doc }}</code>{% endif %}{% if p.since %} <span class="meta">({{ t.since.format(d=p.since) }})</span>{% endif %}</p>
+    {% endfor %}
     {% if c.state %}
       <p>{{ c.state.status_line }}</p>
       {% if c.state.changed_since_last %}<p class="changed"><strong>{{ t.changed }}:</strong> {{ c.state.changed_since_last }}</p>{% endif %}

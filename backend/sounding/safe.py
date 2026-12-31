@@ -43,6 +43,8 @@ def clean_body(body: dict[str, Any]) -> dict[str, Any]:
     for c in out.get("conversations", []):
         c["web_url"] = clean_url(c.get("web_url"))
         c["latest_url"] = clean_url(c.get("latest_url"))
+        for p in c.get("process") or []:
+            p["url"] = clean_url(p.get("url"))
     for e in out.get("events", []):
         e["url"] = clean_url(e.get("url"))
     for i in out.get("items", []):

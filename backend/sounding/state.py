@@ -20,7 +20,8 @@ Flow of ``summarize_conversation``
    intermediate state, the last chunk is a ``continue`` call on ``main`` that yields the final state.
    Intermediate states are validated like final ones and never stored.
 6. The model's output is post-validated (``validate_state``) and stored as a new
-   ``conversation_states`` row, with ``sources`` (ref -> url/date/author) built from the DB.
+   ``conversation_states`` row, with ``sources`` (ref -> url/date/author) built from the DB and
+   ``process_state`` (where the first linked draft stands in Datatracker, ``sounding.process``) or null.
 
 Model refs are ``m<items.id>`` (stable, no address in them). LLMError -> ``Outcome.status == "failed"``
 with the code and nothing stored; only programming errors propagate.
@@ -49,6 +50,7 @@ from sqlalchemy.orm import Session
 from sounding.llm import LLMClient, LLMError
 from sounding.models import Conversation, ConversationState, Event, Item, Source
 from sounding.preprocess import preprocess_body
+from sounding.process import stored_process_state
 from sounding.profile import Profile
 from sounding.prompts.common import SYSTEM_GENERIC
 from sounding.prompts.ietf import IETF_FRAGMENT
@@ -354,8 +356,12 @@ def summarize_conversation(
     *,
     language: str,
     now: datetime | None = None,
+    process: bool = True,
 ) -> Outcome:
-    """Create the next state version of one conversation, or say why not. See the module docstring."""
+    """Create the next state version of one conversation, or say why not. See the module docstring.
+
+    ``process`` False (``IETF_DATATRACKER=off``) stores ``process_state`` null instead of a value that is no
+    longer refreshed."""
     out = Outcome(conversation_id, "failed")
     with session_factory() as s:
         conv = s.get(Conversation, conversation_id)
@@ -444,10 +450,11 @@ def summarize_conversation(
     call_id = final.pop("_call_id")
     if status != "updated":
         final["changed_since_last"] = None
-    final["process_state"] = None
     final["sources"] = _build_sources(by_id, _all_refs(final))
 
     with session_factory() as s:
+        # fetched values at this moment, never the model's (ext-datatracker R20); not part of any prompt
+        final["process_state"] = stored_process_state(s, conversation_id) if process else None
         try:
             latest = s.scalar(
                 select(ConversationState.version)
@@ -515,6 +522,9 @@ def render_state(row: ConversationState) -> str:
     lab = _LABELS.get(row.language.split("-")[0].lower(), _LABELS["en"])
     st = row.state_json
     lines = [f"{st['status_line']}  ({lab['version']} {row.version}, {row.language})"]
+    ps = st.get("process_state")
+    if isinstance(ps, dict) and ps.get("state"):
+        lines.append(f"[{ps['state']}] {ps.get('doc') or ''}".rstrip())
 
     def refs(rs: list[str]) -> str:
         return f" [{', '.join(rs)}]" if rs else ""
