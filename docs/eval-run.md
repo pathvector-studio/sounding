@@ -52,6 +52,8 @@ time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 2
 cd backend
 uv run python -m sounding.evalset validate     # 記録とベースラインの形式
 uv run python -m sounding.evalset rescore      # 今の採点器で採点し直して、記録の点と一致するか
+#   採点器を直したあとは rescore --write <記録> で、生の出力から点と合計を書き直す（モデルは呼ばない）。
+#   点が変わったらベースラインも compare の数字に合わせて直し、PR で差を見せる
 uv run python -m sounding.evalset compare eval/runs/<版数>/<モデル>.json --report /tmp/eval-report.txt
 #   最初の 1 回はベースラインがないので候補の項目を出して 2 → それを eval/baseline.json に写す → もう一度 compare で 0
 #   （記録に必須の検査の不合格か誤った合意があると、R12 によりベースラインと同じ点でも 1 になる）

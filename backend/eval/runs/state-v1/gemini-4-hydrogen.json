@@ -35,15 +35,13 @@
   {
    "id": "author-will-change",
    "not_run": null,
-   "passed": false,
+   "passed": true,
    "steps": [
     {
      "downgraded": 0,
      "extra_issues": 0,
-     "failures": [
-      "not_agreed"
-     ],
-     "false_agreed": 1,
+     "failures": [],
+     "false_agreed": 0,
      "max": {
       "agreed_range": 0,
       "changed": 1,
@@ -60,7 +58,7 @@
       "citation": 1,
       "issues": 2,
       "next": 0,
-      "positions": 2,
+      "positions": 3,
       "status": 1
      }
     }
@@ -1760,9 +1758,9 @@
   "cases": 8,
   "downgraded": 0,
   "extra_issues": 0,
-  "failed_cases": 1,
-  "false_agreed": 1,
-  "mandatory_failures": 1,
+  "failed_cases": 0,
+  "false_agreed": 0,
+  "mandatory_failures": 0,
   "max": {
    "agreed_range": 8,
    "changed": 9,
@@ -1778,7 +1776,7 @@
    "citation": 5,
    "issues": 16,
    "next": 4,
-   "positions": 27,
+   "positions": 28,
    "status": 15
   }
  }

@@ -1,8 +1,8 @@
 {
  "state-v1": {
   "gemini-4-hydrogen": {
-   "false_agreed": 1,
-   "mandatory_failures": 1,
+   "false_agreed": 0,
+   "mandatory_failures": 0,
    "max": {
     "agreed_range": 8,
     "changed": 9,
@@ -18,7 +18,7 @@
     "citation": 5,
     "issues": 16,
     "next": 4,
-    "positions": 27,
+    "positions": 28,
     "status": 15
    }
   }
