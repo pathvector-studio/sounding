@@ -8,6 +8,10 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ### Added
 - Developers: `docs/eval-run.md` describes all 13 cases, explains how to re-take the baseline, and estimates the time and cost of a Gemini free-tier run. Runs without token usage now take `--budget-usd 6 --allow-high-budget` because 15 calls no longer fit under 4, which fixes the failing mock-server test. Nothing changes for users.
+- Maintainers: RELEASING.md explains why "Workers Builds: sounding" fails within seconds on branches other than `main` (preview builds are on, a dashboard setting; the repository builds fine) and which settings to change. Nothing changes for users.
+
+### Changed
+- Introduction site: the quality section now says the evaluation set has 13 synthetic cases and that the first real-model run passes all 8 of the first cases after the scorer's pairing fix (it still said 7 of 8, "still being decided").
 
 ## [0.2.0] - 2026-12-31
 

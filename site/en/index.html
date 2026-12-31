@@ -49,8 +49,8 @@
 </ul>
 
 <h2>How summary quality is checked</h2>
-<p>An evaluation set of 8 synthetic threads, each with its expected "where it stands", checks that summaries do not claim agreement that isn't there. The scorer uses no LLM and runs in the tests, so a prompt change that makes things worse shows up.</p>
-<p>The first run with a real model (Gemini API free tier, through its OpenAI-compatible endpoint) passed 7 of the 8 cases, and that result is recorded as the baseline for later runs. The remaining case comes from how the scorer matches issues, which is still being decided. These are results on synthetic cases; they do not promise accuracy on real mailing lists.</p>
+<p>An evaluation set of 13 synthetic threads, each with its expected "where it stands" (the expected answers of the 5 newest are still under review), checks that summaries do not claim agreement that isn't there. The scorer uses no LLM and runs in the tests, so a prompt change that makes things worse shows up.</p>
+<p>The first run with a real model (Gemini API free tier, through its OpenAI-compatible endpoint) on the first 8 cases first passed 7. The failure was not the model's mistake but how the scorer paired issues (the pairing depended on the order the model listed them); with the pairing fixed, the same outputs re-scored pass all 8, and that result is recorded as the baseline for later runs. These are results on synthetic cases; they do not promise accuracy on real mailing lists.</p>
 
 <h2 id="install">Install</h2>
 <p>Docker Compose is required.</p>
