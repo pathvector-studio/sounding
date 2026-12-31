@@ -34,7 +34,7 @@
 - OpenAI-compatible servers: Gemini's endpoint (`LLM_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai/`) gets `max_tokens` instead of `max_completion_tokens`, and a server that returns no token usage is charged the upper bound, so `LLM_DAILY_BUDGET_USD` still stops it.
 
 ### For developers and maintainers (no change for users)
-- An evaluation set for "where it stands": 8 synthetic threads with expected states, a scorer that needs no LLM, prompt-version fingerprints checked in the tests, `python -m sounding.evalset` (`check`, `validate`, `rescore`, `compare`, manual `run`) and `scripts/eval-run.sh` with keyless rehearsals (`--fake good`, `--fake false-agreement`) and run guards. The first real-model run and its baseline have not been recorded yet (`docs/eval-run.md`).
+- An evaluation set for "where it stands": 8 synthetic threads with expected states, a scorer that needs no LLM, prompt-version fingerprints checked in the tests, `python -m sounding.evalset` (`check`, `validate`, `rescore`, `compare`, manual `run`) and `scripts/eval-run.sh` with keyless rehearsals (`--fake good`, `--fake false-agreement`) and run guards. The first real-model record (`gemini-4-hydrogen`, 8/8 cases) and its baseline are in `backend/eval/`; the scorer now pairs expected and output issues by the largest total ref overlap, so the result no longer depends on the order the model lists its issues.
 - `scripts/preflight.py` runs the release checks a machine can decide in one command.
 - Webhook idempotency and the daily LLM budget are covered by end-to-end tests.
 
@@ -46,7 +46,6 @@
 
 - `[Unreleased]` の `### Added` の途中にある空行を消し、`/readyz` の行のうちログのレベルの話を `### Changed` に分けるか決める。
 - eval-set の 5 行（spec の案・承認・実行手順など）を、上の「For developers」の 1 項目にまとめるか決める（利用者向けのノートには長い）。
-- 段 B の実モデル実行がリリースまでに済んだら、「baseline はまだない」の文を直す。
 - サイト（`site/index.html`・`site/en/index.html` の「v0.1.0」）と README の「手で入れる」の clone の例（`v0.1.0`）を新しい版に。
 - 移行の確認：`backend/alembic/versions/` が 0.1.0 のタグから増えていないこと（増えていれば Upgrade notes に書き、MINOR）。
 - `scripts/preflight.py` と `RELEASING.md` 2 章の手で行う確認（CI、新規インストール、前のタグからの更新と復元）。

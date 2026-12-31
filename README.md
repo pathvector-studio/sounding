@@ -333,7 +333,7 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 
 ### 「現在地」の評価セット（開発用）
 
-[specs/eval-set.md](specs/eval-set.md) の段 A と、段 B の準備（キーなしの予行・実行の歯止め）。段 B の実モデルでの実行とベースライン（`eval/baseline.json`）はまだない。合成のスレッドと「正解の現在地」（`backend/eval/cases/`）を、LLM を使わない採点器で採点する。テスト（`scripts/test.sh`）は採点器の自己テスト（`backend/eval/fixtures/` の良い出力・悪い出力）と、`FakeProvider` で本番の経路を通す実行を含み、外部の LLM には接続しない。
+[specs/eval-set.md](specs/eval-set.md) の段 A と、段 B（キーなしの予行・実行の歯止め、最初の実モデルの記録 `eval/runs/state-v1/gemini-4-hydrogen.json` とベースライン `eval/baseline.json`）。合成のスレッドと「正解の現在地」（`backend/eval/cases/`）を、LLM を使わない採点器で採点する。テスト（`scripts/test.sh`）は採点器の自己テスト（`backend/eval/fixtures/` の良い出力・悪い出力）と、`FakeProvider` で本番の経路を通す実行を含み、外部の LLM には接続しない。
 
 - **プロンプトを変えたら**（`prompts/`・`STATE_SCHEMA`・ユーザー側の組み立て）`state.py` の `STATE_PROMPT_VERSION` を上げ、`sounding/evalset.py` の `KNOWN_FINGERPRINTS` に新しい版数と指紋を足す。忘れるとテストが落ちる（指紋は `check` が出す）。
 - ケースを足すときは 1 ケース 1 ファイル。名前・draft 名（`draft-example-…`）・本文はすべて架空にし、アドレス・URL・Message-ID は書かない（読み込みで落ちる）。
