@@ -186,6 +186,35 @@ def test_matching_is_by_ref_overlap_one_to_one():
     assert sc.extra_issues == 1 and sc.points["issues"] == 2
 
 
+def test_matching_maximises_total_overlap_not_greedy():
+    # The stage B record (author-will-change): both output issues cite a1 and a2, which touch both
+    # topics. Expected flow-definition {a1, a2} overlaps each output by 2, so a greedy pairing that
+    # breaks the tie by output order gave it the spoofing output and left expected spoofing {a3, a4}
+    # on the agreed flow output -> not_agreed. The largest total overlap pairs them by topic.
+    case = CASES["author-will-change"]
+    good, _ = ev.load_fixtures("author-will-change")
+    out = copy.deepcopy(good[0])
+    flow, spoofing = out["issues"]
+    flow["refs"] = ["a1", "a2", "a3"]
+    spoofing["refs"] = ["a1", "a2", "a3", "a4"]
+    out["issues"] = [spoofing, flow]  # spoofing first, as the model wrote it
+    assert ev.match_issues(case.steps[0].expect.issues, out["issues"]) == {0: 1, 1: 0}
+    sc = ev.score_step(case, 0, out)
+    assert sc.failures == [] and sc.false_agreed == 0 and sc.points == sc.max
+    out["issues"].reverse()
+    assert ev.score_step(case, 0, out).points == sc.points  # order does not matter
+    # Overlaps x-o0 3, x-o1 2, y-o0 2, y-o1 0. Greedy takes x-o0 and leaves y unmatched (total 3);
+    # the optimum pairs x-o1 and y-o0 (total 4).
+    expected = [ev.ExpectIssue("x", "", ("r1", "r2", "r3"), "open", (), (), ()),
+                ev.ExpectIssue("y", "", ("r4", "r5"), "open", (), (), ())]
+    issues = [{"refs": ["r1", "r2", "r3", "r4", "r5"], "positions": []}, {"refs": ["r1", "r2"], "positions": []}]
+    assert ev.match_issues(expected, issues) == {0: 1, 1: 0}
+    # Ties in the total: the earliest expected takes the earliest output; no overlap, no pair.
+    issues = [{"refs": ["r1", "r4"], "positions": []}, {"refs": ["r1", "r4"], "positions": []}]
+    assert ev.match_issues(expected, issues) == {0: 0, 1: 1}
+    assert ev.match_issues(expected, [{"refs": ["z9"], "positions": []}]) == {}
+
+
 def test_next_tokens_and_changed_since_last():
     case = CASES["ja-output-events"]
     good, _ = ev.load_fixtures("ja-output-events")
