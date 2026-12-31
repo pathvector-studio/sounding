@@ -256,3 +256,9 @@ ML の議論だけでは「合意がどこまで進んだか」を LLM の読み
 - プロンプトに手続き上の位置と Last Call の締め切りを渡す（`STATE_PROMPT_VERSION` が変わる。利用者のキーで実モデルの記録が要る）。
 - 評価セットのケースに `process_state` を足す。
 - docevent（締め切りと、2 回の取得の間の中間の状態）の取り込み。段 0 で未確認なので、外部アクセスの確認（利用者か親）が先。
+
+### 3b の材料（2026-12-31、未承認・どのジョブにもつながない）
+段 3a の draft PR（#77）の上に、docevent の取得クライアントだけを置いた。実 API へのアクセス・DB への書き込み・プロンプト・`STATE_PROMPT_VERSION`・評価セットはどれも変えていない。形はこの spec の「未確認の前提」4 行目の仮定だけで、段 0 で違えば `sources/datatracker.py` の `fetch_history` と `_parse_history_event` だけを直す。
+- `DatatrackerAdapter.fetch_history(name, since)`：`/api/v1/doc/docevent/?format=json&doc__name=<name>&limit=100&time__gt=<UTC>`、`meta.next` を同じホストだけ・`DATATRACKER_MAX_PAGES` まで。読むのは `id`・`time`・`type`・`rev`・`expires` だけ（`desc`・`by` は人の情報を含みうるので読まない、R15）。並びは手元で (time, id)。`since` 以前のものはサーバの絞り込みに頼らず落とす。失敗の符号は段 1 と同じ。`FETCH_CONTACT` 未設定なら `skipped`（`fetch_contact_not_set`）。
+- `last_call_deadline(history, now)`：`expires` を持つ最新のイベントの締め切りが未来ならそれ、なければ None。
+- 未確定（段 0 の確認か利用者の判断が要る）：docevent の資源の名前と絞り込み（`doc__name`・`time__gt`）が使えるか、時刻の書式、締め切りの項目名（`expires` は仮定）とそれを持つイベントの種類、`order_by` の可否、呼ぶ頻度と対象の文書（文書ごとに 1 リクエストなので数の上限）、取り込み先（`events` か別のテーブルか）、`since` のカーソルの持ち方、中間の状態をイベントにするときの `dedupe_key` とスナップショットの差分との重複。
