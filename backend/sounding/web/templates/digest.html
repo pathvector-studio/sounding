@@ -48,7 +48,7 @@
   <h2>{{ t.events }}</h2>
   <ul>
   {% for e in b.events %}
-    <li>{{ e.label }}{% if e.ref %} <code>{{ e.ref }}</code>{% endif %}: {{ link(e.url, e.title) }} <span class="meta">({{ e.list }}, {{ e.occurred_at|dt }})</span></li>
+    <li>{{ e.label }}{% if e.ref %} <code>{{ e.ref }}</code>{% endif %}: {{ link(e.url, e.title) }} <span class="meta">({{ e.list }}, {{ e.occurred_at|dt }}{% if e.get("mail_url") %}, {{ link(e.mail_url, t.mail_notice) }}{% endif %})</span></li>
   {% endfor %}
   </ul>
 </section>
