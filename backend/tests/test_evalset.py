@@ -716,6 +716,87 @@ def test_runner_stops_at_the_first_rejected_key(session):
     assert "free-tier" not in msg  # not the billing advice
 
 
+def _good_then(cases, after, exc):
+    """Answer the first ``after`` calls with the good fixtures, then raise ``exc`` (a run cut short)."""
+    good = Responder(cases, lambda c: ev.load_fixtures(c.id)[0])
+    n = {"calls": 0}
+
+    def answer(req):
+        n["calls"] += 1
+        if n["calls"] > after:
+            raise exc
+        return good(req)
+    return answer
+
+
+# update-open-to-agreed has two steps: the second call is cut short after the first was paid for
+PARTIAL = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"], CASES["update-open-to-agreed"],
+           CASES["parked-to-interim"]]
+
+
+@pytest.mark.parametrize("exc, code", [(KeyboardInterrupt(), "interrupted"), (RuntimeError("boom"), "crashed")])
+def test_runner_keeps_finished_cases_when_cut_short(session, exc, code):
+    sf = get_session_factory()
+    fake, client = fake_client(sf, _good_then(PARTIAL, 3, exc))
+    record = ev.run_cases(sf, client, PARTIAL)
+    assert fake.calls == 4
+    assert [c["not_run"] for c in record["cases"]] == [None, None, f"failed:{code}", code]
+    assert [c["passed"] for c in record["cases"]] == [True, True, False, False]
+    assert [len(o["steps"]) for o in record["outputs"]] == [1, 1, 0, 0]  # the finished cases' outputs are kept
+    assert ev.validate_record(record, CASES) == [] and ev.rescore(record, CASES) == []
+    # the first step of the case cut short was paid for: counted in its cost and in the total
+    per_case = [Decimal(o["cost_usd"]) for o in record["outputs"]]
+    assert per_case[2] > 0 and per_case[3] == 0 and Decimal(record["cost_usd"]) == sum(per_case)
+    stop, msg = ev.no_measurement_stop(record)
+    assert stop == code and "update-open-to-agreed" in msg
+    assert "2 of 4 case(s) finished" in msg and "not a measurement" in msg and "baseline" in msg
+
+
+def test_runner_interrupted_during_the_pause(session):
+    sf = get_session_factory()
+    fake, client = fake_client(sf, Responder(PARTIAL, ev.fixture_outputs("good")))
+
+    def sleep(_):
+        raise KeyboardInterrupt
+    record = ev.run_cases(sf, client, PARTIAL, pause_seconds=5, sleep=sleep)
+    assert fake.calls == 1
+    assert [c["not_run"] for c in record["cases"]] == [None, "failed:interrupted", "interrupted", "interrupted"]
+    assert record["outputs"][1] == {"id": "wglc-chair-consensus", "steps": [], "cost_usd": "0", "seconds": 0.0}
+
+
+def test_cli_run_interrupted_keeps_a_partial_record_outside_eval_runs(session, monkeypatch, tmp_path, capsys):
+    """Ctrl-C part way: the record is still written, to the temp dir (not over the committed record)."""
+    import tempfile
+
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    committed = ev.RUNS_DIR / st.STATE_PROMPT_VERSION / "claude-opus-5-5.json"
+    assert not committed.exists()  # so the test cannot hide an overwrite
+    fake = FakeProvider(_good_then(PARTIAL, 3, KeyboardInterrupt()))
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    assert ev.cmd_run(ev.build_parser().parse_args(["run"]), provider=fake) == 130
+    captured = capsys.readouterr()
+    assert not committed.exists()
+    path = tmp_path / "sounding-eval-interrupted-claude-opus-5-5.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert [c["not_run"] for c in record["cases"]] == [None, None, "failed:interrupted", "interrupted"]
+    assert "INTERRUPTED on case update-open-to-agreed" in captured.err and str(path) in captured.out
+    assert ev.main(["validate", str(path), "--baseline", str(tmp_path / "none.json")]) == 0
+
+
+def test_cli_run_crash_with_out_writes_there_and_exits_2(session, monkeypatch, tmp_path, capsys):
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    fake = FakeProvider(_good_then(PARTIAL, 1, RuntimeError("secret-ish detail")))
+    out = tmp_path / "r.json"
+    assert ev.cmd_run(ev.build_parser().parse_args(["run", "--out", str(out)]), provider=fake) == 2
+    err = capsys.readouterr().err
+    assert "CRASHED on case wglc-chair-consensus" in err and "RuntimeError" in err
+    assert "secret-ish detail" not in err  # the type and where, never the message
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert [c["not_run"] for c in record["cases"]] == [None, "failed:crashed", "crashed", "crashed"]
+
+
 @pytest.mark.parametrize("error", ["http_500", "rate_limited"])
 def test_no_measurement_stop_is_none_for_other_failures(session, error):
     from sounding.llm import LLMError

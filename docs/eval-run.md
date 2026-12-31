@@ -25,6 +25,7 @@
 | レート制限 | SDK が 429 を 2 回まで再試行 | それでも `rate_limited` で落ちたら、そのケースは `failed:rate_limited`、**残りのケースは呼ばずに** `not_run: rate_limited` |
 | 課金・残高 | — | HTTP 402、`insufficient_quota`、「credit balance」などの課金を理由にした拒否は `billing`。最初の 1 件で止まり（そのケースは `failed:billing`、残りは呼ばずに `not_run: billing`）、「課金ティアか残高の問題でモデルは回っていない」と表示して**終了コード 2**。キー自体は有効なことが多い。無料枠のプロジェクトでキーを発行し直す（か残高を足す）。記録は測定ではないので、`--out` がなければ一時ディレクトリに書き、`eval/runs/` の記録は上書きしない。コミットも `compare` もしない |
 | キーの拒否 | — | HTTP 401・403、または 400 で理由が `API_KEY_INVALID` / `invalid_api_key`（Gemini は無効なキーを 400 で返す）は `auth`。課金と同じく最初の 1 件で止まり（そのケースは `failed:auth`、残りは呼ばずに `not_run: auth`）、「キーが拒否された（課金でもケースの結果でもない）」と表示して**終了コード 2**。記録は `--out` がなければ一時ディレクトリ（`sounding-eval-auth-<モデル>.json`）で、`eval/runs/` の記録は上書きしない。環境ファイルの `LLM_API_KEY`（貼り残し・引用符・空白）と `LLM_API_BASE` を見直す。ほかの 400（受け付けないフィールドなど）は今までどおり `failed:http_400` で止まらない |
+| 中断・異常終了 | — | 途中の Ctrl-C は `interrupted`、想定外の例外は `crashed`。**それまでに終わったケースの出力と点は記録に残る**（当たったケースは `failed:interrupted` / `failed:crashed` で点なし、ただし払った費用は数える。残りは呼ばずに `interrupted` / `crashed`）。「N of M case(s) finished … partial run, not a measurement」と表示し、終了コードは Ctrl-C で **130**、例外で **2**（例外は型とスタックだけを出し、メッセージは出さない）。記録は `--out` がなければ一時ディレクトリ（`sounding-eval-interrupted-<モデル>.json` など）で、`eval/runs/` の記録は上書きしない。部分の記録なのでコミットも `compare` もせず、全ケースを回し直す |
 | `--pause-seconds` | 0 | ケースの間に待つ秒数（呼び出しはもともと 1 本ずつ）。レート制限に当たったら 10〜30 にして回し直す |
 | `EVAL_DATABASE_URL` | — | 未設定・空でない DB なら拒否。`scripts/eval-run.sh` が毎回新しいコンテナを立てて消す |
 | `--fake` | — | `FakeProvider` だけを使い、`LLM_*` は読まない（スクリプトは消してから動く）。記録は一時ディレクトリへ。`eval/runs/` には書けない |
@@ -160,6 +161,8 @@ time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 6 -
 |---|---|---|---|---|
 | `STOPPED: ... for billing` | `failed:billing` → 残り `billing` | 2 | 課金ティア・残高 | 書かない |
 | `STOPPED: ... rejected the API key` | `failed:auth` → 残り `auth` | 2 | キー | 書かない |
+| `INTERRUPTED on case ...` | 終わったケースは残る。`failed:interrupted` → 残り `interrupted` | 130 | Ctrl-C | 書かない（一時ディレクトリ） |
+| `CRASHED on case ...` | 終わったケースは残る。`failed:crashed` → 残り `crashed` | 2 | 想定外の例外 | 書かない（一時ディレクトリ） |
 | 表の `skip`（`budget`） | `budget` | 1 | `--budget-usd` に達した | 書く（ベースラインにしない） |
 | 表の `skip`（`rate_limited`） | `failed:rate_limited` → 残り `rate_limited` | 1 | レート制限 | 書く（`--pause-seconds` で回し直す） |
 
