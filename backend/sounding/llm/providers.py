@@ -110,8 +110,15 @@ BILLING_ERROR_CODES = frozenset({"insufficient_quota", "billing_hard_limit_reach
 BILLING_PHRASES = ("credit balance", "prepayment credit", "insufficient_quota", "billing")
 
 
+# A rejected API key (mistyped, revoked, or without access): HTTP 401 and 403 always; otherwise
+# (Gemini answers a bad key with 400 INVALID_ARGUMENT, reason API_KEY_INVALID) these codes or reasons.
+# Like billing, the request was never run and every further one would be refused the same way.
+AUTH_ERROR_CODES = frozenset({"invalid_api_key", "api_key_invalid", "authentication_error"})
+
+
 def _error_fields(body: Any) -> list[str]:
-    """The ``code`` / ``type`` / ``status`` / ``message`` strings of an error body (dict, or Gemini's list)."""
+    """The ``code`` / ``type`` / ``status`` / ``message`` strings of an error body (dict, or Gemini's list),
+    and the ``reason`` of each of its ``details`` (Google's ErrorInfo)."""
     if isinstance(body, list):
         return [s for b in body for s in _error_fields(b)]
     if not isinstance(body, dict):
@@ -119,7 +126,11 @@ def _error_fields(body: Any) -> list[str]:
     inner = body.get("error")
     if isinstance(inner, (dict, list)):
         return _error_fields(inner)
-    return [v for k in ("code", "type", "status", "message") if isinstance(v := body.get(k), str)]
+    fields = [v for k in ("code", "type", "status", "message") if isinstance(v := body.get(k), str)]
+    details = body.get("details")
+    if isinstance(details, list):
+        fields += [r for d in details if isinstance(d, dict) and isinstance(r := d.get("reason"), str)]
+    return fields
 
 
 def _is_billing(status: int, body: Any) -> bool:
@@ -131,9 +142,17 @@ def _is_billing(status: int, body: Any) -> bool:
     return any(f in BILLING_ERROR_CODES for f in fields) or any(p in f for f in fields for p in BILLING_PHRASES)
 
 
+def _is_auth(status: int, body: Any) -> bool:
+    if status in (401, 403):
+        return True
+    return status == 400 and any(f.lower() in AUTH_ERROR_CODES for f in _error_fields(body))
+
+
 def _status_code(status: int, body: Any = None) -> str:
     if _is_billing(status, body):
         return "billing"
+    if _is_auth(status, body):
+        return "auth"
     return "rate_limited" if status == 429 else f"http_{status}"
 
 

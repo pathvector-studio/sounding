@@ -24,6 +24,7 @@
 | `--budget-usd` の上限 | 5 | 5 を超える値は `--allow-high-budget` がないと拒否（桁の打ち間違い対策） |
 | レート制限 | SDK が 429 を 2 回まで再試行 | それでも `rate_limited` で落ちたら、そのケースは `failed:rate_limited`、**残りのケースは呼ばずに** `not_run: rate_limited` |
 | 課金・残高 | — | HTTP 402、`insufficient_quota`、「credit balance」などの課金を理由にした拒否は `billing`。最初の 1 件で止まり（そのケースは `failed:billing`、残りは呼ばずに `not_run: billing`）、「課金ティアか残高の問題でモデルは回っていない」と表示して**終了コード 2**。キー自体は有効なことが多い。無料枠のプロジェクトでキーを発行し直す（か残高を足す）。記録は測定ではないので、`--out` がなければ一時ディレクトリに書き、`eval/runs/` の記録は上書きしない。コミットも `compare` もしない |
+| キーの拒否 | — | HTTP 401・403、または 400 で理由が `API_KEY_INVALID` / `invalid_api_key`（Gemini は無効なキーを 400 で返す）は `auth`。課金と同じく最初の 1 件で止まり（そのケースは `failed:auth`、残りは呼ばずに `not_run: auth`）、「キーが拒否された（課金でもケースの結果でもない）」と表示して**終了コード 2**。記録は `--out` がなければ一時ディレクトリ（`sounding-eval-auth-<モデル>.json`）で、`eval/runs/` の記録は上書きしない。環境ファイルの `LLM_API_KEY`（貼り残し・引用符・空白）と `LLM_API_BASE` を見直す。ほかの 400（受け付けないフィールドなど）は今までどおり `failed:http_400` で止まらない |
 | `--pause-seconds` | 0 | ケースの間に待つ秒数（呼び出しはもともと 1 本ずつ）。レート制限に当たったら 10〜30 にして回し直す |
 | `EVAL_DATABASE_URL` | — | 未設定・空でない DB なら拒否。`scripts/eval-run.sh` が毎回新しいコンテナを立てて消す |
 | `--fake` | — | `FakeProvider` だけを使い、`LLM_*` は読まない（スクリプトは消してから動く）。記録は一時ディレクトリへ。`eval/runs/` には書けない |
@@ -136,7 +137,17 @@ time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 6 -
 - `--budget-usd 6 --allow-high-budget`：Gemini が `usage` を返さなかったときも 15 回ぶん（上限見積もり約 $0.35 × 15 ≈ $5.2）が収まる値。5 を超えるので `--allow-high-budget` が要る。表示される費用は最高単価での見積もりで、無料枠の実際の請求は 0。`usage` が返れば見積もりは $0.3 前後（8 ケースの初回は $0.16）。`tests/test_eval_mock_server.py` がこの値で全ケースが回りきることを固定している。
 - `rate_limited` で止まったら、同じコマンドに `--pause-seconds 20` を付けて回し直す（DB は毎回作り直される。記録は上書き）。
 - `STOPPED: the provider refused the request for billing` と出て終了コード 2 なら、キーのプロジェクトが課金ティア（前払いの残高切れなど。2026-12-31 は HTTP 402「prepayment credits are depleted」で全ケースが未実行・費用 $0）。ケースの問題ではない。課金を有効にしていない無料枠のプロジェクトでキーを発行し直し、環境ファイルのキーを差し替えて同じコマンドを回す。
-- `config_error` はキー・モデル名、`failed:http_400` は互換レイヤーが受け付けないフィールド（上の節）、`failed:http_401` / `http_403` はキーか権限。
+- `STOPPED: the provider rejected the API key` と出て終了コード 2 なら、キーの貼り間違い・失効・権限（`failed:auth`、全ケース未実行・費用 $0）。課金の停止とは別の表示。環境ファイルのキーを貼り直して同じコマンドを回す。
+- `config_error` はキー・モデル名の未設定、`failed:http_400` は互換レイヤーが受け付けないフィールド（上の節）。
+
+止まり方の区別（どれも記録に残る。キー不要の `tests/test_eval_mock_server.py` が固定）：
+
+| 表示 | 記録 | 終了コード | 原因 | `eval/runs/` |
+|---|---|---|---|---|
+| `STOPPED: ... for billing` | `failed:billing` → 残り `billing` | 2 | 課金ティア・残高 | 書かない |
+| `STOPPED: ... rejected the API key` | `failed:auth` → 残り `auth` | 2 | キー | 書かない |
+| 表の `skip`（`budget`） | `budget` | 1 | `--budget-usd` に達した | 書く（ベースラインにしない） |
+| 表の `skip`（`rate_limited`） | `failed:rate_limited` → 残り `rate_limited` | 1 | レート制限 | 書く（`--pause-seconds` で回し直す） |
 
 ### 5. 記録の検査と比較（キー不要・何も送らない）
 ```bash
