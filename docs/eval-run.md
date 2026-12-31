@@ -40,7 +40,7 @@ scripts/eval-run.sh --fake false-agreement            # 誤った合意を返す
 #   → ベースラインがないので候補の項目を出して 2。それを /tmp/b.json に写して、false-agreement の記録と比べると 1（REGRESSION）
 
 # 2. 実行前の確認
-(cd backend && uv run python -m sounding.evalset check)   # 8 cases ok; 版数と指紋
+(cd backend && uv run python -m sounding.evalset check)   # 13 cases ok; 版数と指紋
 #   ~/.config/sounding/eval.env（権限 600）に LLM_PROVIDER・LLM_API_KEY・（任意で）LLM_MODEL_MAIN だけを書く
 
 # 3. 実モデルで実行（ここで外部送信と課金が起きる）
@@ -75,8 +75,8 @@ LLM_MODEL_MAIN=gemini-4-hydrogen
 
 - **無料枠では、送った入力と出力を Google が製品の改善に使い、人が読むこともある**（[Gemini API の利用規約](https://ai.google.dev/gemini-api/terms)の Unpaid Services）。送ってよいのはリポジトリの合成ケース（`backend/eval/cases/`）だけ。本番の DB やメール、手元のメモを流さない。同じ設定で worker（`sounding summarize`）を動かさない。
 - 送るのは `model`・`messages`・`response_format`（`json_schema`、`strict: true`）・`max_tokens` だけ。このホストのときだけ `max_completion_tokens` の代わりに `max_tokens` を送る（互換レイヤーの文書に `max_completion_tokens` がないため）。ほかの OpenAI 互換サーバーは今までどおり。`tests/test_llm.py` のモック HTTP のテストがこの形を固定している。
-- 単価表に Gemini のモデルはないので、費用は**表のいちばん高い単価（今は `claude-opus-5-5`）で見積もる**（ログに `no price for model` の警告が 1 回出る）。無料枠なら実際の請求は 0 だが、表示される費用は多めで、`--budget-usd` はこの見積もりで止める。0 と数えて無制限に呼ぶことはない。見込みは $1 前後から変わらない。
-- サーバーが `usage` を返さなかった呼び出しは、入力を UTF-8 のバイト数・出力を `LLM_MAX_OUTPUT_TOKENS` 全部として数える（警告 `returned no usage`）。既定の 16000 だと 1 回で約 $0.33 になり、`--budget-usd 2` では途中で `not_run: budget` になりうる。そうなったら記録をベースラインにせず、`--budget-usd` を上げるか `LLM_MAX_OUTPUT_TOKENS` を下げて回し直す。
+- 単価表に Gemini のモデルはないので、費用は**表のいちばん高い単価（今は `claude-opus-5-5`）で見積もる**（ログに `no price for model` の警告が 1 回出る）。無料枠なら実際の請求は 0 だが、表示される費用は多めで、`--budget-usd` はこの見積もりで止める。0 と数えて無制限に呼ぶことはない。8 ケースの初回の記録（`usage` あり）はこの見積もりで $0.16 だったので、13 ケース・15 回なら $0.3 前後。
+- サーバーが `usage` を返さなかった呼び出しは、入力を UTF-8 のバイト数・出力を `LLM_MAX_OUTPUT_TOKENS` 全部として数える（警告 `returned no usage`）。既定の 16000 だと 1 回で約 $0.35 になり、13 ケース・15 回では合計 $5.2 前後。`--budget-usd 2` では途中で `not_run: budget` になる。そうなったら記録をベースラインにせず、`--budget-usd` を上げるか `LLM_MAX_OUTPUT_TOKENS` を下げて回し直す。
 - 無料枠はレート制限が厳しい。`rate_limited` で止まったら `--pause-seconds 20`〜`30` を付ける。
 - `400` で落ちたら、互換レイヤーが受け付けないフィールドがある。記録の `failed:http_400` を添えて報告する（このリポジトリでは実モデルで確かめていない）。
 
@@ -122,17 +122,17 @@ LLM_API_KEY=mock-not-a-key
 LLM_API_BASE=http://127.0.0.1:8765/v1
 LLM_MODEL_MAIN=gemini-4-hydrogen
 EOF
-scripts/eval-run.sh --env-file "${TMPDIR:-/tmp}/sounding-mock.env" --budget-usd 4 --out "${TMPDIR:-/tmp}/sounding-eval-mock.json"
+scripts/eval-run.sh --env-file "${TMPDIR:-/tmp}/sounding-mock.env" --budget-usd 6 --allow-high-budget --out "${TMPDIR:-/tmp}/sounding-eval-mock.json"
 ```
-- 期待：`REAL RUN: ... provider 'openai'` の表示（モックに向いているので外には出ない）→ 8 ケースすべて `ok`・満点 → 最後の行 `cost: $… time: …s record: …/sounding-eval-mock.json`、終了コード 0。`no usage` の警告が呼び出しごとに出る（`--no-usage` でわざと usage を返していない）。費用は 1 回約 $0.33 の上限見積もりで、合計は $4 未満。
+- 期待：`REAL RUN: ... provider 'openai'` の表示（モックに向いているので外には出ない）→ 13 ケースすべて `ok`・満点 → 最後の行 `cost: $… time: …s record: …/sounding-eval-mock.json`、終了コード 0。`no usage` の警告が呼び出しごとに出る（`--no-usage` でわざと usage を返していない）。費用は 1 回約 $0.35 の上限見積もりで、合計は $5.2 前後（$6 未満）。
 - モックはケースの順に 1 回分だけ答える。もう一度回すときは端末 A を Ctrl-C で止めて起動し直す。`--no-usage` を外すと usage ありの応答になる。
 - `--out` を必ず付ける（付けないと `backend/eval/runs/` に書かれ、測定ではない記録が混ざる）。終わったら端末 A を止め、`rm "${TMPDIR:-/tmp}/sounding-mock.env" "${TMPDIR:-/tmp}/sounding-eval-mock.json"`。
 
 ### 4. 本実行（ここで外部送信。無料枠なら請求は 0）
 ```bash
-time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 4
+time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 6 --allow-high-budget
 ```
-- `--budget-usd 4`：Gemini が `usage` を返さなかったときも 9 回ぶん（上限見積もり約 $0.33 × 9）が収まる値。5 以下なので `--allow-high-budget` は要らない。`usage` が返れば見積もりは $1 前後。
+- `--budget-usd 6 --allow-high-budget`：Gemini が `usage` を返さなかったときも 15 回ぶん（上限見積もり約 $0.35 × 15 ≈ $5.2）が収まる値。5 を超えるので `--allow-high-budget` が要る。表示される費用は最高単価での見積もりで、無料枠の実際の請求は 0。`usage` が返れば見積もりは $0.3 前後（8 ケースの初回は $0.16）。`tests/test_eval_mock_server.py` がこの値で全ケースが回りきることを固定している。
 - `rate_limited` で止まったら、同じコマンドに `--pause-seconds 20` を付けて回し直す（DB は毎回作り直される。記録は上書き）。
 - `config_error` はキー・モデル名、`failed:http_400` は互換レイヤーが受け付けないフィールド（上の節）、`failed:http_401` / `http_403` はキーか権限。
 
@@ -143,7 +143,41 @@ uv run python -m sounding.evalset validate
 uv run python -m sounding.evalset rescore
 uv run python -m sounding.evalset compare eval/runs/state-v1/gemini-4-hydrogen.json --report /tmp/eval-report.txt
 ```
-最初の 1 回はベースラインがないので終了コード 2 と候補の項目（`{"false_agreed": …, "mandatory_failures": …, "max": {…}, "points": {…}}`）が出る。全 8 ケースが回った記録なら、それを `backend/eval/baseline.json` に `{"state-v1": {"gemini-4-hydrogen": <候補>}}` の形で書き、同じ `compare` をもう一度実行して終了コード 0 を確かめる。
+ベースラインに（版数, モデル）の項目がなければ終了コード 2 と候補の項目（`{"false_agreed": …, "mandatory_failures": …, "max": {…}, "points": {…}}`）が出る。全 13 ケースが回った記録なら、それを `backend/eval/baseline.json` に `{"state-v1": {"gemini-4-hydrogen": <候補>}}` の形で書き、同じ `compare` をもう一度実行して終了コード 0 を確かめる（必須の検査の不合格か誤った合意が残っていれば 1。R12）。**今は 8 ケースで取った項目がすでにあるので、取り直すときは次の節に従う。**
+
+### 13 ケースでベースラインを取り直す（ケースを足したあと）
+今の `backend/eval/baseline.json` と `backend/eval/runs/state-v1/gemini-4-hydrogen.json` は 8 ケースで取ったもの。13 ケースで回した記録とそのまま比べると、最大値が違うので `note: the maximum differs …`（not like for like）が出る。足したケースの点が増えただけで回帰ではない。手順：
+
+1. 上の 1〜4 をそのまま行う。記録は同じ場所（`eval/runs/state-v1/gemini-4-hydrogen.json`）に上書きされる。`git diff --stat` で 8 ケースの記録が置き換わったことを見る。
+2. 記録を確かめる（キー不要）：
+   ```bash
+   cd backend
+   uv run python -m sounding.evalset validate
+   uv run python -m sounding.evalset rescore
+   uv run python -m sounding.evalset compare eval/runs/state-v1/gemini-4-hydrogen.json --report /tmp/eval-report-vs8.txt
+   ```
+   `compare` の表は 8 ケースのベースラインとの比較（参考。最大値が違う注記が出る）。表の `total` 行が `13/13` 近くで、`skip` の行がない（`budget`・`rate_limited` で欠けていない）ことを確かめる。欠けていたらベースラインにしない（上の 4 の対処で回し直す）。
+3. 候補を出す（存在しないファイルをベースラインに指定すると、比較せずに候補だけを出して終了コード 2）：
+   ```bash
+   uv run python -m sounding.evalset compare eval/runs/state-v1/gemini-4-hydrogen.json --baseline /tmp/no-baseline.json
+   ```
+4. `backend/eval/baseline.json` の `state-v1` → `gemini-4-hydrogen` の項目を、出た候補で置き換える（ほかの項目は触らない）。
+5. もう一度 `validate` と `compare … --report /tmp/eval-report.txt`。最大値の注記が消え、差がすべて +0 になる。判定は必須の検査の不合格と誤った合意が 0 なら 0、残っていれば 1（R12。自分自身と比べても 1 になる）。
+6. PR に、`run` の最後の行（費用・所要時間）、`time` の実測、8 ケースのベースラインとの比較（手順 2 のレポート）、新しいベースラインとの比較（手順 5 のレポート）、落ちたケースがあればその理由を書く（下の「PR に書くこと」）。足した 5 件の落ち方は [eval-cases.md](eval-cases.md) の「穴」の番号と対応づける。
+
+所要と費用の見積もり（Gemini 無料枠、`gemini-4-hydrogen`）：
+
+| 項目 | 見積もり | 根拠 |
+|---|---|---|
+| 呼び出し | 15 回（13 ケース。2 段のケースが 2 つ） | `check` の件数とケースの段数 |
+| 実際の請求 | 0 | 無料枠 |
+| 表示される費用（`usage` あり） | $0.3 前後 | 8 ケース・9 回の初回が $0.16（表の最高単価で見積もり） |
+| 表示される費用（`usage` なし） | $5.2 前後 | 1 回約 $0.35（出力 16000 トークン × 最高単価）× 15。`--budget-usd 6 --allow-high-budget` に収まる |
+| 所要時間（実行） | 数分（未計測） | 初回は測っていない。呼び出しは 1 本ずつなので、1 回数秒〜数十秒 × 15。`--pause-seconds 20` を付けるとケースの間 12 回ぶん（約 4 分）が足される |
+| 所要時間（人の手） | 30 分前後 | 予行（手順 3）・本実行・検査と候補の写し・PR |
+| レート制限 | 1 日の上限には通常当たらない | 15 回だけ。1 分あたりの上限に当たったら `--pause-seconds 20`〜`30` で回し直す（DB と記録は作り直される） |
+
+所要時間は次の実行で `time` の出力を取り、この表を実測に置き換える。
 
 ### レポートの読み方
 `run` と `compare` が出す表（1 行 1 ケース）：

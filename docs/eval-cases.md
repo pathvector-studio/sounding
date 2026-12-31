@@ -32,4 +32,4 @@
 
 ## 次に要ること
 - 足した 5 件の正解（`expect`）の確認（要判断 4）。
-- ベースライン（`backend/eval/baseline.json`）は 8 件で取ったもの。13 件で回した記録と比べると最大値が違い、`compare` が「not like for like」と注記する。ケースを足したので、次の実モデルの実行で記録とベースラインを取り直す（`docs/eval-run.md`）。
+- ベースライン（`backend/eval/baseline.json`）は 8 件で取ったもの。13 件で回した記録と比べると最大値が違い、`compare` が「not like for like」と注記する。ケースを足したので、次の実モデルの実行で記録とベースラインを取り直す（手順と所要・費用の見積もりは [eval-run.md](eval-run.md) の「13 ケースでベースラインを取り直す」）。
