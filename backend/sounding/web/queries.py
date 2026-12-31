@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sounding.config import Settings
+from sounding.deliver import gave_up
 from sounding.models import Conversation, ConversationState, Delivery, Digest, Event, Item, JobRun, Selection, Source
 from sounding.safe import clean_body, clean_url, mask_deep as _mask  # noqa: F401 - re-exported for the web package
 from sounding.text import mask_addresses
@@ -169,6 +170,7 @@ def status_info(session: Session, settings: Settings, atom_url: str) -> dict[str
         deliveries.append({
             "channel": channel, "status": d.status, "digest_id": d.digest_id, "attempts": d.attempts,
             "last_attempt_at": _iso(d.last_attempt_at), "error": d.error,  # a fixed token; never the URL or an address
+            "gave_up": gave_up(d.status, d.attempts),  # failed and the automatic retry is over
         })
     return {
         "jobs": jobs,

@@ -811,6 +811,7 @@ def test_cli_status_shows_delivery_state_without_secrets(session, sf):
     session.commit()
     out = format_status(session, s)
     assert "delivery webhook: failed digest=" in out and "error=http_404" in out
+    assert "no more automatic retries" not in out  # attempts=1: the next digest run still retries it
     assert "delivery email: sent digest=" in out
     assert "delivery web: in the database" in out and "delivery atom: in the database" in out
     for secret in SECRETS:
@@ -881,6 +882,44 @@ def test_a_failed_delivery_is_logged_as_a_warning_and_a_sent_one_as_info(session
     assert ("WARNING", f"digest {d.id}: webhook delivery failed (http_500), attempts=1") in recs
     assert ("INFO", f"digest {d.id}: webhook delivery sent") in recs
     assert WEBHOOK.split("/")[-1] not in caplog.text
+
+
+def test_the_last_automatic_attempt_is_logged_as_an_error_and_shown_in_status(session, sf, monkeypatch, caplog):
+    """The second failure must not look like the first: after it nothing retries the channel (docs/operations.md)."""
+    caplog.set_level(logging.INFO, logger="sounding.deliver")
+    h = use_hook(monkeypatch, 500)
+    s = webhook_cfg()
+    a = run(sf, s)
+    run(sf, s, now=NOW + timedelta(days=1))  # A retried and failed again: attempts 2
+    assert rows(session)[(a.digest_id, "webhook")].attempts == 2 and h.n == 3
+    recs = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "sounding.deliver"]
+    give_up = (
+        "ERROR",
+        f"digest {a.digest_id}: webhook delivery failed (http_500), attempts=2: no more automatic retries; "
+        f"resend by hand: python -m sounding deliver --digest {a.digest_id} --channel webhook",
+    )
+    assert [r for r in recs if r[0] == "ERROR"] == [give_up]  # B (attempts 1) is only a WARNING
+    assert ("WARNING", f"digest {a.digest_id}: webhook delivery failed (http_500), attempts=1") in recs
+    assert WEBHOOK.split("/")[-1] not in caplog.text
+    # status: A is the latest attempt only if it was tried last; make it so and read the line
+    session.query(Delivery).filter(Delivery.digest_id != a.digest_id).delete()
+    session.commit()
+    out = format_status(session, s)
+    assert (
+        f"delivery webhook: failed digest={a.digest_id} attempts=2" in out
+        and f"error=http_500 (no more automatic retries; resend: deliver --digest {a.digest_id} --channel webhook)" in out
+    )
+
+
+def test_a_failed_manual_resend_is_a_warning_not_a_give_up(session, sf, monkeypatch, caplog):
+    """A person at the CLI sees the result and the exit code; the give-up ERROR is for the unattended worker."""
+    caplog.set_level(logging.INFO, logger="sounding.deliver")
+    use_hook(monkeypatch, 404, 404, 404)
+    d = mkdigest(session)
+    for _ in range(3):
+        assert deliver_digest(sf, webhook_cfg(), d.id, honor_limit=False) == "webhook=failed(http_404)"
+    levels = [r.levelname for r in caplog.records if r.name == "sounding.deliver" and "failed" in r.getMessage()]
+    assert levels == ["WARNING", "WARNING", "WARNING"]
 
 
 def test_unknown_channel_names_are_ignored_with_a_warning(session, sf, hook, caplog):

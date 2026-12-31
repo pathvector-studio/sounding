@@ -190,12 +190,13 @@ def test_status_page_and_api_show_deliveries_without_secrets(seeded, session, tm
     ])
     session.commit()
     page = c.get("/status").text
-    for needle in ("Deliveries", "webhook", "email", "failed", "sent", "http_404"):
+    for needle in ("Deliveries", "webhook", "email", "failed", "sent", "http_404", "no more automatic retries"):
         assert needle in page, needle
     api = {d["channel"]: d for d in c.get("/api/status").json()["deliveries"]}
     assert api["webhook"]["error"] == "http_404" and api["webhook"]["status"] == "failed" and api["webhook"]["attempts"] == 2
+    assert api["webhook"]["gave_up"] is True and api["email"]["gave_up"] is False  # 2 failed attempts: retry is over
     assert api["email"]["error"] is None and api["email"]["last_attempt_at"]
-    assert set(api["webhook"]) == {"channel", "status", "digest_id", "attempts", "last_attempt_at", "error"}
+    assert set(api["webhook"]) == {"channel", "status", "digest_id", "attempts", "last_attempt_at", "error", "gave_up"}
 
 
 def test_api_json_shapes(seeded, tmp_path):

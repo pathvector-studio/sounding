@@ -344,6 +344,14 @@ SENDERS.update(email=send_email, webhook=send_webhook)
 
 # --- recording -----------------------------------------------------------------------------------
 
+def gave_up(status: str | None, attempts: int | None) -> bool:
+    """True when a delivery failed and the automatic retry will not try it again (only a person's ``deliver`` will).
+
+    A failed delivery of a digest older than ``RETRY_WINDOW`` is not retried either; that depends on the next digest
+    and is not shown here."""
+    return status == "failed" and (attempts or 0) >= MAX_ATTEMPTS
+
+
 def _send_once(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> str | None:
     try:
         SENDERS[channel](settings, body, language, digest_id)
@@ -404,7 +412,14 @@ def _deliver_one(
         row.error = err
         attempts = row.attempts
         s.commit()
-    if err:  # WARNING so that `docker compose logs | grep -E "WARNING|ERROR"` finds it (docs/operations.md)
+    if err and honor_limit and gave_up("failed", attempts):
+        # The last automatic attempt: nothing will try this channel again, so it must not look like the first failure.
+        log.error(
+            "digest %d: %s delivery failed (%s), attempts=%d: no more automatic retries; "
+            "resend by hand: python -m sounding deliver --digest %d --channel %s",
+            digest_id, channel, err, attempts, digest_id, channel,
+        )
+    elif err:  # WARNING so that `docker compose logs | grep -E "WARNING|ERROR"` finds it (docs/operations.md)
         log.warning("digest %d: %s delivery failed (%s), attempts=%d", digest_id, channel, err, attempts)
     else:
         log.info("digest %d: %s delivery sent", digest_id, channel)
