@@ -19,8 +19,9 @@ x-app-env: &app-env
   TZ: ${TZ:-Asia/Tokyo}
 
 x-app-common: &app-common
-  build: *app-build
   # Per instance: a second instance (README) building another version must not retag the first one's image.
+  # Only sounding-worker builds it; sounding-web runs the same tag. When both services built it, every
+  # `up --build` tagged it twice with different ids and recreated both containers (specs/phase4.md).
   image: ${SOUNDING_INSTANCE:-sounding}-app:local
   read_only: true
   tmpfs:
@@ -57,6 +58,7 @@ services:
   # The only container that receives the whole .env (IDENTITY_SECRET, LLM keys, delivery settings).
   sounding-worker:
     <<: *app-common
+    build: *app-build
     container_name: ${SOUNDING_INSTANCE:-sounding}-worker
     command: ["python", "-m", "sounding.worker"]
     env_file: .env
@@ -81,6 +83,7 @@ services:
   # It connects as the read-only database role sounding_web (WEB_DB_PASSWORD), never as the owner.
   sounding-web:
     <<: *app-common
+    pull_policy: never   # the image is built by sounding-worker, never pulled from a registry
     container_name: ${SOUNDING_INSTANCE:-sounding}-web
     command: ["python", "-m", "sounding.web"]
     depends_on:
