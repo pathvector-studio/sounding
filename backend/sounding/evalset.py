@@ -20,6 +20,7 @@ the runner and back again before scoring, so scores, fixtures and records only e
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -379,21 +380,31 @@ def issue_refs(issue: dict[str, Any]) -> set[str]:
 
 
 def match_issues(expected: Iterable[ExpectIssue], issues: list[dict[str, Any]]) -> dict[int, int]:
-    """R6: expected index -> output index, 1 to 1, largest ref overlap first (ties: earlier first)."""
-    pairs = []
-    for e, exp in enumerate(expected):
-        anchors = set(exp.anchors)
-        for o, issue in enumerate(issues):
-            overlap = len(anchors & issue_refs(issue))
-            if overlap:
-                pairs.append((-overlap, e, o))
-    out: dict[int, int] = {}
-    used: set[int] = set()
-    for _, e, o in sorted(pairs):
-        if e not in out and o not in used:
-            out[e] = o
-            used.add(o)
-    return out
+    """R6: expected index -> output index, 1 to 1, the pairing with the largest total ref overlap.
+
+    Only pairs that share a ref count. Among pairings with the same total, more pairs win, then
+    the earliest expected issue takes the earliest output issue. A greedy "largest overlap first"
+    pairing depended on the order of the output issues when overlaps tied (specs/eval-set-decisions.md).
+    Exhaustive over subsets of expected issues: a case has a handful, so 2**len(expected) is small.
+    """
+    exp_anchors = [set(exp.anchors) for exp in expected]
+    overlap = [[len(a & issue_refs(issue)) for a in exp_anchors] for issue in issues]
+
+    @functools.cache
+    def best(o: int, used: int) -> tuple[tuple[int, int], tuple[tuple[int, int], ...]]:
+        # best (total overlap, pairs) for output issues o.. with expected issues in `used` taken
+        if o == len(issues):
+            return (0, 0), ()
+        choice = best(o + 1, used)  # leave output o unmatched
+        for e, n in enumerate(overlap[o]):
+            if n and not used & (1 << e):
+                (total, count), rest = best(o + 1, used | (1 << e))
+                cand = ((total + n, count + 1), ((e, o), *rest))
+                if cand[0] > choice[0] or (cand[0] == choice[0] and sorted(cand[1]) < sorted(choice[1])):
+                    choice = cand
+        return choice
+
+    return dict(sorted(best(0, 0)[1]))
 
 
 def _words(text: str) -> list[str]:
@@ -798,8 +809,12 @@ def run_cases(
     return record
 
 
-def rescore(record: dict[str, Any], cases: dict[str, Case]) -> list[str]:
-    """Score a record's outputs again with the current scorer and cases; return what differs (R13)."""
+def rescore(record: dict[str, Any], cases: dict[str, Case], *, write: bool = False) -> list[str]:
+    """Score a record's outputs again with the current scorer and cases; return what differs (R13).
+
+    With ``write`` the record's case scores and totals are replaced by the new ones (the outputs,
+    cost and fingerprint stay as recorded): re-scoring after a scorer fix needs no model call.
+    """
     diffs = []
     by_id = {c["id"]: c for c in record["cases"]}
     for out in record["outputs"]:
@@ -812,8 +827,12 @@ def rescore(record: dict[str, Any], cases: dict[str, Case]) -> list[str]:
         new = case_result(case, steps, not_run=old.get("not_run"))
         if new != old:
             diffs.append(f"{out['id']}: scores differ from the record")
+            if write:
+                record["cases"][record["cases"].index(old)] = new
     if totals(record["cases"]) != record["totals"]:
         diffs.append("totals differ from the cases")
+        if write:
+            record["totals"] = totals(record["cases"])
     return diffs
 
 
@@ -1132,10 +1151,14 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     elapsed = time.monotonic() - started
     path = Path(args.out) if args.out else _record_path(record["prompt_version"], record["model"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    _write_record(path, record)
     print(format_table(record))
     print(f"cost: ${record['cost_usd']}  time: {elapsed:.0f}s  record: {path}")
     return 0 if record["totals"]["failed_cases"] == 0 else 1
+
+
+def _write_record(path: Path, record: dict[str, Any]) -> None:
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _read_json(path: Path) -> tuple[Any, str | None]:
@@ -1179,7 +1202,11 @@ def cmd_rescore(args: argparse.Namespace) -> int:
     for p in paths:
         record, err = _read_json(p)
         problems = [err] if err else validate_record(record, cases)
-        diffs = problems or rescore(record, cases)
+        diffs = problems or rescore(record, cases, write=args.write)
+        if args.write and diffs and not problems:
+            _write_record(p, record)
+            print(f"{p}: rewritten ({'; '.join(diffs)})")
+            continue
         print(f"{p}: {'ok' if not diffs else '; '.join(diffs)}")
         bad += bool(diffs)
     return 1 if bad else 0
@@ -1232,6 +1259,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.set_defaults(func=cmd_validate)
     rs = sub.add_parser("rescore", help="score records again and check the stored scores")
     rs.add_argument("records", nargs="*")
+    rs.add_argument("--write", action="store_true",
+                    help="replace the stored scores and totals with the new ones (after a scorer change)")
     rs.set_defaults(func=cmd_rescore)
     c = sub.add_parser("compare", help="compare a record with the baseline")
     c.add_argument("record")
