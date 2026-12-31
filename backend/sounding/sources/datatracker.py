@@ -6,13 +6,17 @@ of those documents; ``sounding.documents`` turns the difference with the previou
 events. Nothing about people is requested or kept: only name, revision, title, group, stream,
 states, RFC number and the last-modified time (R2, R15).
 
-Requests (the API shape is an assumption until the spec's stage 0 manual check; see the spec):
+Requests (shape checked against the real API in the spec's stage 0, 2026-12-31):
 
 * the state table ``/api/v1/doc/state/?format=json&limit=1000`` once per adapter (one per fetch run);
-* per source ``/api/v1/doc/document/?format=json&type=draft&order_by=-time&limit=N`` plus
+* per source ``/api/v1/doc/document/?format=json&type=draft&limit=N`` plus
   ``group__acronym=<wg>`` or ``name__startswith=<prefix>``, following ``meta.next`` up to
-  DATATRACKER_MAX_PAGES pages and DATATRACKER_MAX_DOCS_PER_SOURCE documents (the newest first, so
-  a cut drops the least recently changed ones).
+  DATATRACKER_MAX_PAGES pages and DATATRACKER_MAX_DOCS_PER_SOURCE documents. The API refuses
+  ``order_by=time`` (400), so the order is the server's and a cut is not by recency.
+
+The draft resource carries ``rfc_number`` but it is null for published drafts (the RFC is a
+separate document since 2023), so ``rfc_number`` is normally None; publication shows as the
+``draft`` state ``rfc`` / IESG state ``pub``.
 
 HTTP behaviour (User-Agent with FETCH_CONTACT, timeout, redirect and size caps) is ``sources.http``.
 An unexpected response shape fails with ``unexpected_response`` and nothing is guessed (R13).
@@ -120,7 +124,7 @@ def _parse_time(value: Any) -> datetime | None:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         raise SourceError("unexpected_response") from None
-    # Naive times are taken as UTC (assumption to confirm in stage 0).
+    # The API sends UTC with "Z" (stage 0); a naive time is still taken as UTC.
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
@@ -241,7 +245,7 @@ class DatatrackerAdapter:
             stream=_last_segment(obj.get("stream")),
             states=parsed,
             rfc_number=rfc,
-            replaced_by=None,  # not part of the document resource (related documents); stage 0 to confirm
+            replaced_by=None,  # not part of the document resource (related documents; confirmed in stage 0)
             dt_updated_at=_parse_time(obj.get("time")),
         ), unknown
 
@@ -260,7 +264,7 @@ class DatatrackerAdapter:
         before = self.requests
         table = self._state_table()
         max_docs = max(1, self._settings.datatracker_max_docs_per_source)
-        params = {"format": "json", "type": "draft", "order_by": "-time", "limit": min(PAGE_SIZE, max_docs), **query}
+        params = {"format": "json", "type": "draft", "limit": min(PAGE_SIZE, max_docs), **query}
         url = f"{self._base}/api/v1/doc/document/?" + urlencode(params)
         docs: dict[str, DocumentSnapshot] = {}
         total: int | None = None

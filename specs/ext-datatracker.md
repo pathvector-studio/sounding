@@ -1,6 +1,6 @@
 # 拡張 1：IETF Datatracker（ext-datatracker）
 
-> 状態: **案**（2026-12-31）。要判断 1〜7 は推奨案を仮採用して段 1 を実装した（draft PR。採用の理由は「要判断」の末尾の「採用（2026-12-31）」、実装で決めた細部は「実装メモ（段 1）」）。段 0（API の手動確認）と受け入れ基準 8 は未実施で、利用者の承認を待つ。`docs/DESIGN.md` 1.2・1.4・2.2・3.1・3.2・3.4・8 章の「Datatracker」と、`specs/roadmap.md` の拡張 1 を具体化する。前提は段 1〜3（`specs/phase1.md`〜`specs/phase3.md`）と評価セット（`specs/eval-set.md`。要判断 5 (a) のとおり段 B の実モデル実行が済んだので着手する）。バックログの `ext-datatracker`。
+> 状態: **案**（2026-12-31）。要判断 1〜7 は推奨案を仮採用して段 1 を実装した（draft PR。採用の理由は「要判断」の末尾の「採用（2026-12-31）」、実装で決めた細部は「実装メモ（段 1）」）。段 0（API の手動確認）と受け入れ基準 8 は 2026-12-31 に実施した（「段 0 の手動確認の結果」）。要判断 1〜7 の確定は利用者の承認を待つ。`docs/DESIGN.md` 1.2・1.4・2.2・3.1・3.2・3.4・8 章の「Datatracker」と、`specs/roadmap.md` の拡張 1 を具体化する。前提は段 1〜3（`specs/phase1.md`〜`specs/phase3.md`）と評価セット（`specs/eval-set.md`。要判断 5 (a) のとおり段 B の実モデル実行が済んだので着手する）。バックログの `ext-datatracker`。
 
 ## 目的
 ML の議論だけでは「合意がどこまで進んだか」を LLM の読み取りに頼ることになる（`docs/DESIGN.md` 1.2）。Datatracker には draft の改版・WG 採択・WG Last Call・IESG 評価・RFC 公開といった**客観的な手続き上の位置**がある。これを取り込み、
@@ -27,8 +27,21 @@ ML の議論だけでは「合意がどこまで進んだか」を LLM の読み
 - **取得ジョブ**（`jobs.py` の `run_fetch`）：プロファイルと `sources` を突き合わせ、ソースごとに逐次取得し、1 ソースの失敗はほかを止めず、ソースごとに `job_runs` を 1 行、3 回連続の失敗で警告。IETF ML は `FETCH_CONTACT` が未設定なら `skipped`。
 - `docs/DESIGN.md` 2.1 の例のフィードに `https://datatracker.ietf.org/feed/rfc/` があり、Datatracker が Atom フィードも出していることを前提にしている（中身の形はリポジトリでは未確認）。
 
+### 段 0 の手動確認の結果（2026-12-31、利用者の承認を受けた親が実施）
+実 `datatracker.ietf.org` への読み取り専用の GET だけ（認証なし、`User-Agent` は Sounding とリポジトリの URL）。WG は `sidrops` の 1 つ。応答の本文はリポジトリに入れていない。人の情報の項目は表示も保存もしていない。
+
+- **`robots.txt`**：`Disallow: /doc/pdf/` だけ。`/api/` の取得は禁じられていない。頻度の目安の記載はない。
+- **状態の表** `/api/v1/doc/state/?format=json&limit=1000`：200、1 ページ（`meta.total_count` 182、`next` null）、57,475 バイト（展開後。gzip で届く）。各要素は `resource_uri`・`slug`・`name`・`type`（`/api/v1/doc/statetype/<種類>/`）など。想定どおり。
+- **文書の一覧** `/api/v1/doc/document/?format=json&type=draft&limit=100&group__acronym=sidrops`：200、1 ページ（`total_count` 68）、112,525 バイト（展開後）。`meta` は `limit`・`offset`・`next`・`previous`・`total_count`。各要素に `name`・`rev`（文字列）・`title`・`time`（`2026-12-23T14:34:26Z` の形、UTC）・`states`（状態の URI の配列）・`stream`（URI）・`group`（URI）・`rfc`・`rfc_number` がある。想定どおり。
+- **ずれ 1：`order_by=-time` は 400**（`The 'time' field does not allow ordering.`）。実装から `order_by` を外した。並びはサーバ任せなので、`DATATRACKER_MAX_DOCS_PER_SOURCE` で切るときは新しい順ではない（切られた文書は差分の対象外になるだけで、誤ったイベントは作らない）。
+- **ずれ 2：RFC になった draft でも `rfc`・`rfc_number` は null**（2023 年以降、RFC は別の文書）。`documents.rfc_number` はふつう NULL になる。公開は `draft` の状態 `rfc` と IESG の状態「RFC Published」で取れる（R6 の対応はそのまま効く）。
+- **置き換え先**：文書の資源に `replaced_by` に当たる項目はない（実装メモのとおり NULL、置き換えは `draft` の状態「Replaced」の変化で載る）。
+- **WG の一覧の中身**：WG に結びついた個人 draft（「Candidate for WG Adoption」「Replaced」など）・期限切れ・RFC 済みも含む。68 件の状態の種類は `draft` 68、`draft-iesg` 68、`draft-stream-ietf` 66、`draft-iana-review` 30、`draft-iana-action` 27、`draft-iana-experts` 6、`draft-rfceditor` 3。
+- **受け入れ基準 8（表示の一致）**：実装のアダプタ（`DatatrackerAdapter.fetch_snapshot`）で `group:sidrops` を 1 回取得し、**1 回の取得は 2 リクエスト**（状態の表 1 ＋文書の一覧 1）、68 文書、`unknown_states` なし。`draft-ietf-sidrops-rtr-yang` について、取得した値（版 16、Active、WG の状態 Submitted to IESG for Publication、IESG の状態 IESG Evaluation、IANA review Version Changed - Review Needed、IANA expert review Expert Reviews OK、最終更新 2026-12-23）が Datatracker の文書のページの表示と一致した。DB への書き込み（`documents`・イベント）は実 DB では通していない（差分とイベントは合成の応答のテストで確かめている）。
+- **リクエスト数の合計**：11 本（`robots.txt` 2、状態の表 4、文書の一覧 3、文書のページ 1、文書 1 件の API 1）。確認用の補助スクリプトの不具合（gzip の二重展開）での再送 2 本と、`order_by` の 400 の確認 2 本を含む。
+
 ## 未確認の前提（段 0 の手動確認で確かめる）
-以下は Datatracker について一般に知られている形で、**この spec の作成では確かめていない**。設計はこれを前提に書くが、実装の前に段 0（下の「段階分け」）で 1 回ずつ確かめ、違えばこの spec を直してから進む。
+以下は Datatracker について一般に知られている形で、**この spec の作成では確かめていない**。設計はこれを前提に書くが、実装の前に段 0（下の「段階分け」）で 1 回ずつ確かめ、違えばこの spec を直してから進む。**2026-12-31 に確かめた結果は上の「段 0 の手動確認の結果」**（1〜3 行目と 5 行目は確認済み、ただし `order_by` は使えない。4 行目の docevent は段 3 の範囲なので未確認。6 行目は取らない方針のまま）。
 
 | 前提 | 使いみち | 違ったときの代わり |
 |---|---|---|
@@ -177,7 +190,7 @@ ML の議論だけでは「合意がどこまで進んだか」を LLM の読み
 ## 実装メモ（段 1）
 段 0 の手動確認の前に、上の「未確認の前提」の形（Tastypie 形式の `/api/v1/`）を仮定して実装した。テストは `httpx.MockTransport` の合成の応答だけ。段 0 で形が違えば、`sources/datatracker.py` の解釈だけを直す（`documents`・差分・ダイジェストは形に依存しない）。
 
-- **リクエスト**：状態の表 `/api/v1/doc/state/?format=json&limit=1000` をアダプタ 1 つにつき 1 回（worker は取得のたびにアダプタを作るので、取得 1 回に 1 回）。文書は `/api/v1/doc/document/?format=json&type=draft&order_by=-time&limit=<min(100, 上限)>` に `group__acronym=<wg>` か `name__startswith=<前方一致>`。新しい順に取るので、`DATATRACKER_MAX_DOCS_PER_SOURCE` で切るのは最も長く動いていない文書。`meta.next` は同じホストのときだけたどる（違えば `unexpected_response`）。
+- **リクエスト**：状態の表 `/api/v1/doc/state/?format=json&limit=1000` をアダプタ 1 つにつき 1 回（worker は取得のたびにアダプタを作るので、取得 1 回に 1 回）。文書は `/api/v1/doc/document/?format=json&type=draft&limit=<min(100, 上限)>` に `group__acronym=<wg>` か `name__startswith=<前方一致>`。実 API は `order_by=time` を 400 で断る（段 0）ので並びはサーバ任せで、`DATATRACKER_MAX_DOCS_PER_SOURCE` で切る文書は新しさによらない。`meta.next` は同じホストのときだけたどる（違えば `unexpected_response`）。
 - **状態**：文書の `states` の各 URI を状態の表で `{種類: {slug, name}}` にする。表にない URI は記録せず `counts.notes` に `unknown_states:N` を残す（失敗にしない）。名前が空の状態は slug を表示名にする（R13）。
 - **時刻**：`time` にタイムゾーンがなければ UTC とみなす（段 0 で確かめる）。イベントの `occurred_at` は文書の最終更新時刻（未来なら取得時刻）。
 - **WG**：WG のソースから来た文書は `group_acronym` をその WG にする。前方一致のソースだけから来た文書は WG を知らないので NULL のまま、あとで WG のソースから来れば埋める（前方一致のソースが WG を消すことはない）。
@@ -187,4 +200,4 @@ ML の議論だけでは「合意がどこまで進んだか」を LLM の読み
 - **失敗**：符号は既存の `http_<status>`・`timeout`・`unexpected_response`・`too_many_pages` と、RSS と共通の `response_too_large`（spec の `too_large` の代わり）・`connection_error`。取得をすべて終えてから同じトランザクションで `documents`・イベント・`job_runs` を書くので、途中のページで失敗したソースは何も書かない。
 - **混雑**：429・503 を受けたソースは `failed`（`http_429` など）、その回の残りの Datatracker のソースは `skipped`（`rate_limited`）。`Retry-After`（秒か HTTP 日付、上限 7 日）があればそのソースの `cursor.retry_after` に持ち、その時刻まではすべての Datatracker のソースを取りに行かない。なければその回だけ止める。成功したら消す。
 - **状態のページ**：既存の情報源の表は種類を問わないので、Datatracker のソースもそのまま出る。`status` に `documents (Datatracker): N` を足した。
-- 未実施：段 0（手動の確認）と受け入れ基準 8（実 Datatracker から 1 回取得）。どちらも外部アクセスなので利用者か、承認を受けた親が行う。
+- 段 0 と受け入れ基準 8 は 2026-12-31 に実施（「段 0 の手動確認の結果」）。ずれは `order_by` の 400 と `rfc_number` が null の 2 点で、前者は実装を直し、後者は実装の変更なし（記述だけ）。

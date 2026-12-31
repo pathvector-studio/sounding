@@ -53,10 +53,13 @@ def state_uri(sid: str) -> str:
     return f"/api/v1/doc/state/{sid}/"
 
 
-def doc(name, rev="03", states=("1", "10"), time="2026-09-30T10:00:00", **extra):
+def doc(name, rev="03", states=("1", "10"), time="2026-09-30T10:00:00Z", **extra):
+    # Shaped like the real /api/v1/doc/document/ objects (stage 0, 2026-12-31): UTC times with "Z",
+    # rfc / rfc_number null even for published drafts.
     return {
         "name": name, "rev": rev, "title": f"Title of {name}", "group": "/api/v1/group/group/999/",
         "stream": "/api/v1/name/streamname/ietf/", "states": [state_uri(s) for s in states], "time": time,
+        "type": "/api/v1/name/doctypename/draft/", "rfc": None, "rfc_number": None, "shepherd": None,
         # never stored: the abstract and anything about people
         "abstract": "SECRET-ABSTRACT text", "notify": "chair@example.org", "ad": "/api/v1/person/person/77/",
         **extra,
@@ -104,7 +107,8 @@ class FakeDatatracker:
                     for i, t, s, n in STATES]
             return self._page(request, objs)
         if parts.path == "/api/v1/doc/document/":
-            assert q["format"] == "json" and q["type"] == "draft" and q["order_by"] == "-time"
+            # The real API answers 400 to order_by=time ("does not allow ordering"; stage 0, 2026-12-31).
+            assert q["format"] == "json" and q["type"] == "draft" and "order_by" not in q
             if "group__acronym" in q:
                 key = f"group:{q['group__acronym']}"
                 objs = self.groups.get(q["group__acronym"], [])
