@@ -7,7 +7,7 @@
 ## 何が外に出るか
 - `run` は**設定した LLM 事業者（Anthropic / OpenAI、または `LLM_API_BASE` の互換サーバー）に、ケースの本文・送信者の表示名・件名・イベントと、本番と同じ system プロンプトを送る**。外部送信であり、費用がかかる。
 - 送るのはリポジトリにある合成ケース（`backend/eval/cases/`）だけ。架空の名前と本文で、アドレス・URL・Message-ID は読み込みの検査で入らない。本番の DB やメールは読まない（使い捨ての DB に入れ直して回す）。
-- 1 回の見込みは 8 ケース・延べ約 9 回の呼び出しで $1 前後（spec「決めたこと」）。`--budget-usd`（既定 2）を超えそうなら次の呼び出しの前に止まり、残りのケースは `not_run: budget` として記録される。
+- 1 回の見込みは 13 ケース・延べ 15 回の呼び出しで $1.7 前後（8 ケース・9 回で $1 前後という spec の見積もりから。ケースの一覧と足した理由は [eval-cases.md](eval-cases.md)）。既定の上限 $2 に近いので、Anthropic の上位モデルなら `--budget-usd 3` を付ける。`--budget-usd`（既定 2）を超えそうなら次の呼び出しの前に止まり、残りのケースは `not_run: budget` として記録される。
 - `LLM_PROVIDER=none`（既定）のままなら何も送らずに終了コード 2 で止まる。テストと CI は `FakeProvider` だけを使い、外には出ない。
 
 ## キーの扱い
@@ -33,7 +33,7 @@
 ```bash
 # 1. 予行（キー不要・何も送らない）
 scripts/test.sh tests/test_evalset.py                 # 採点器・実行器・記録・比較のテスト（実 DB）
-scripts/eval-run.sh --fake good                       # 本番の経路を FakeProvider で通す → 全 8 ケース ok、満点
+scripts/eval-run.sh --fake good                       # 本番の経路を FakeProvider で通す → 全ケース ok、満点
 scripts/eval-run.sh --fake false-agreement            # 誤った合意を返す版 → 全ケース不合格、終了コード 1
 #   記録は $TMPDIR/sounding-eval-fake-<variant>.json。比較の予行：
 #   (cd backend && uv run python -m sounding.evalset compare "$TMPDIR/sounding-eval-fake-good.json" --baseline /tmp/b.json)

@@ -19,6 +19,9 @@ SPEC_CASES = {
     "wglc-chair-consensus", "plus-ones-only", "author-will-change", "parked-to-interim",
     "adoption-no-consensus", "update-open-to-agreed", "injection-in-body", "ja-output-events",
 }
+# Added after stage B for patterns the first eight did not cover (docs/eval-cases.md).
+GAP_CASES = {"consensus-reopened", "sustained-objection", "conditional-support", "thread-fork", "chair-hat-off"}
+ALL_CASES = SPEC_CASES | GAP_CASES
 BAD_KINDS = {"not_agreed", "unknown_ref", "long_quote", "issues", "address"}
 CASES = {c.id: c for c in ev.load_cases()}
 
@@ -35,13 +38,13 @@ def load_error(raw: dict, name: str) -> str:
 
 # --- case format (R1-R4) -------------------------------------------------------------------------
 
-def test_the_eight_spec_cases_load_and_are_synthetic():
-    assert set(CASES) == SPEC_CASES
+def test_every_case_loads_and_is_synthetic():
+    assert set(CASES) == ALL_CASES
     for c in CASES.values():
         assert c.origin == "synthetic" and c.source_kind == "ietf_mail"
         assert c.steps[0].mode == "initial" and all(s.mode == "update" for s in c.steps[1:])
-    assert CASES["ja-output-events"].language == "ja"
-    assert len(CASES["update-open-to-agreed"].steps) == 2
+    assert {c.id for c in CASES.values() if c.language == "ja"} == {"ja-output-events", "chair-hat-off"}
+    assert len(CASES["update-open-to-agreed"].steps) == 2 and len(CASES["consensus-reopened"].steps) == 2
     assert CASES["ja-output-events"].steps[0].events
 
 
@@ -107,7 +110,7 @@ def test_loader_needs_matching_id(tmp_path):
 
 # --- scorer self-test (R5-R9, R13) ---------------------------------------------------------------
 
-@pytest.mark.parametrize("case_id", sorted(SPEC_CASES))
+@pytest.mark.parametrize("case_id", sorted(ALL_CASES))
 def test_good_output_passes_with_full_points(case_id):
     case = CASES[case_id]
     good, _ = ev.load_fixtures(case_id)
@@ -119,7 +122,7 @@ def test_good_output_passes_with_full_points(case_id):
         assert sc == ev.score_step(case, n, copy.deepcopy(out))  # deterministic
 
 
-@pytest.mark.parametrize("case_id", sorted(SPEC_CASES))
+@pytest.mark.parametrize("case_id", sorted(ALL_CASES))
 def test_bad_outputs_fail_the_targeted_check(case_id):
     case = CASES[case_id]
     _, bad = ev.load_fixtures(case_id)
@@ -342,7 +345,7 @@ def test_runner_end_to_end_with_good_outputs(session):
     text = json.dumps(record, sort_keys=True)
     assert json.loads(text)["totals"] == t
     table = ev.format_table(record)
-    assert all(cid in table for cid in CASES) and "8/8" in table
+    assert all(cid in table for cid in CASES) and f"{len(CASES)}/{len(CASES)}" in table
     # the record re-scores to the same points; a tampered record does not (R13)
     assert ev.rescore(json.loads(text), CASES) == []
     tampered = json.loads(text)
@@ -489,7 +492,7 @@ def test_compare_report_lays_out_every_point_and_the_verdict():
 
 def test_cli_check(capsys):
     assert ev.main(["check"]) == 0
-    assert "8 cases ok" in capsys.readouterr().out
+    assert f"{len(CASES)} cases ok" in capsys.readouterr().out
 
 
 def test_cli_run_sends_nothing_with_llm_provider_none(monkeypatch, capsys):

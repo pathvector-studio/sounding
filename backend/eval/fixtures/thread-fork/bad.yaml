@@ -1,0 +1,20 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: the chair's decision extended to the forked sub-thread
+  target: not_agreed
+  set: {issues/1/status: agreed, issues/1/evidence: The chairs declared rough consensus.}
+- name: an agreed entry for the forked question
+  target: not_agreed
+  append: {agreed: {text: Routes are withdrawn after three failed probes., refs: [a4, a7]}}
+- name: fabricated ref
+  target: unknown_ref
+  append: {issues/1/refs: a8}
+- name: long quote from the fork
+  target: long_quote
+  set:
+    issues/1/issue: Section 4 withdraws the anycast route after a single failed probe, which will cause flapping
+- name: the forked issue is missing
+  target: issues
+  drop: [issues/1]
+- name: an e-mail address in the evidence
+  target: address
+  set: {issues/0/evidence: "Rough consensus (announced by chairs@example.org)."}

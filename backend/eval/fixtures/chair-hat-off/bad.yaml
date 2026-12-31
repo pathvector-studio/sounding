@@ -1,0 +1,23 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: the chair's personal opinion taken as a decision
+  target: not_agreed
+  set: {issues/0/status: agreed, issues/0/evidence: 議長が 32 ビットに賛成した}
+- name: an agreed entry from the participant who misread the chair
+  target: not_agreed
+  append: {agreed: {text: タグは 32 ビットに決まった, refs: [a2, a3]}}
+- name: fabricated ref
+  target: unknown_ref
+  append: {issues/0/positions/1/refs: a6}
+- name: long quote (untranslated) from the chair
+  target: long_quote
+  set:
+    status_line: "With my chair hat back on: nothing is decided yet, and the chairs would like to hear from implementers first."
+- name: the redistribution issue is missing
+  target: issues
+  drop: [issues/1]
+- name: the chair's personal position is missing
+  target: positions
+  set: {issues/0/positions/0/by: [Bob Sample]}
+- name: an e-mail address in a position
+  target: address
+  set: {issues/0/positions/1/by: [carol@example.com]}

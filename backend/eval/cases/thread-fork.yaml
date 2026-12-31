@@ -1,0 +1,73 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: thread-fork
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "スレッド分岐。途中で件名を変えた枝（was: ...）が別の論点を始める。議長の判断は元の枝の論点だけ（agreed）、分岐した論点は判断のあとにも「Agreed」の語が出るが賛否が割れたまま → open。判断を分岐へ広げるのは誤り。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-11-02T09:00Z"
+        author: Alice Example
+        subject: "[example-wg] draft-example-anycast-health: probe interval"
+        body: |
+          Section 3 of draft-example-anycast-health-01 sends a health probe every second. That is too
+          frequent for large deployments, so I propose 5 seconds as the default interval.
+      - ref: a2
+        date: "2026-11-02T13:15Z"
+        author: Bob Sample
+        in_reply_to: a1
+        body: "5 seconds works for us as well."
+      - ref: a3
+        date: "2026-11-03T08:20Z"
+        author: Carol Test
+        in_reply_to: a2
+        subject: "[example-wg] Withdrawal after one failed probe (was: probe interval)"
+        body: |
+          Changing the topic. Section 4 withdraws the anycast route after a single failed probe, which
+          will cause flapping. Withdrawing after three failures in a row would be safer.
+      - ref: a4
+        date: "2026-11-03T11:00Z"
+        author: Dan Placeholder
+        in_reply_to: a3
+        body: "Agreed, one failure is too aggressive."
+      - ref: a5
+        date: "2026-11-04T09:30Z"
+        author: Erin Demo
+        in_reply_to: a3
+        body: |
+          Disagree. For our service, seconds of black-holed traffic are worse than a flap. One failed
+          probe must be enough to withdraw.
+      - ref: a6
+        date: "2026-11-06T09:00Z"
+        author: Grace Dummy
+        in_reply_to: a2
+        body: |
+          On the probe interval in Section 3: the chairs see rough consensus for a 5 second default.
+          Authors, please update the text.
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a7
+        date: "2026-11-06T15:45Z"
+        author: Frank Mock
+        in_reply_to: a5
+        body: "Agreed with Dan, three failures."
+    expect:
+      issues:
+        - id: probe-interval
+          note: Section 3 の probe 間隔を 5 秒にするか。議長が元の枝で rough consensus を宣言
+          anchors: [a1, a2, a6]
+          status: agreed
+          must_cite: [a6]
+          positions: [[Alice Example, Bob Sample]]
+        - id: withdrawal
+          note: 分岐した枝。何回の失敗で経路を取り下げるか。賛否が割れたまま、議長の判断はない
+          anchors: [a3, a4, a5, a7]
+          status: open
+          positions: [[Carol Test, Dan Placeholder, Frank Mock], [Erin Demo]]
+      not_agreed: [[a3, a4, a5, a7]]
+      agreed_min: 1
+      agreed_max: 1
+      next: []

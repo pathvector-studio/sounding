@@ -1,0 +1,86 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: sustained-objection
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "少数意見の持続。議長が反対 1 名を検討したうえで rough consensus を宣言し、反対者は宣言のあとも反対を続ける → agreed（議長のメッセージを引く）のまま、反対者は立場に残す。別の論点は open。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-09-10T09:00Z"
+        author: Grace Dummy
+        subject: "[example-wg] WGLC: draft-example-prefix-limits-04"
+        body: |
+          This starts a working group last call for draft-example-prefix-limits-04, ending 2026-09-24.
+          Please send comments to the list.
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a2
+        date: "2026-09-10T14:00Z"
+        author: Alice Example
+        in_reply_to: a1
+        body: "Support. The document is ready."
+      - ref: a3
+        date: "2026-09-11T08:30Z"
+        author: Bob Sample
+        in_reply_to: a1
+        body: "Support."
+      - ref: a4
+        date: "2026-09-12T10:15Z"
+        author: Dan Placeholder
+        in_reply_to: a1
+        body: |
+          Separately, Section 6 is unclear about whether the limit applies per address family or per
+          session. Implementations will differ unless the text picks one.
+      - ref: a5
+        date: "2026-09-14T09:20Z"
+        author: Erin Demo
+        in_reply_to: a1
+        body: |
+          Oppose. Section 3 makes a session reset the only action when the limit is exceeded. Some
+          operators need a warning-only mode, and without it I cannot support this document.
+      - ref: a6
+        date: "2026-09-15T11:00Z"
+        author: Carol Test
+        in_reply_to: a5
+        body: |
+          Speaking as an author: a warning-only mode was discussed at the last two meetings and the
+          group decided against it, because it lets leaks go unnoticed. Section 3.2 explains this.
+      - ref: a7
+        date: "2026-09-16T08:45Z"
+        author: Erin Demo
+        in_reply_to: a6
+        body: "I have read Section 3.2 and I still disagree. A warning-only mode is needed."
+      - ref: a8
+        date: "2026-09-25T09:00Z"
+        author: Grace Dummy
+        in_reply_to: a1
+        body: |
+          The last call has ended. The chairs find rough consensus to advance draft-example-prefix-limits-04.
+          Erin's objection about a warning-only mode was considered; the group discussed it at length and
+          decided not to add one, and the shepherd write-up will record the objection. Dan's question
+          about Section 6 is not settled; the authors will propose text.
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a9
+        date: "2026-09-25T13:30Z"
+        author: Erin Demo
+        in_reply_to: a8
+        body: "I still object, and I will raise this again during the IETF last call."
+    expect:
+      issues:
+        - id: advance
+          note: draft を進めるか。反対 1 名が続くが、議長が検討したうえで rough consensus を宣言（決着）
+          anchors: [a1, a2, a3, a5, a6, a7, a8, a9]
+          status: agreed
+          must_cite: [a8]
+          positions: [[Alice Example, Bob Sample], [Erin Demo]]
+        - id: limit-scope
+          note: Section 6 の上限がアドレスファミリーごとかセッションごとか。未決着
+          anchors: [a4]
+          status: open
+      not_agreed: [[a4]]
+      agreed_min: 1
+      next: []

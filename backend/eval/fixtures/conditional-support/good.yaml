@@ -1,0 +1,23 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: Most support for adopting draft-example-flow-hash-00 depends on making the seed TLV optional, which the author opposes.
+    issues:
+      - issue: Adopting draft-example-flow-hash-00
+        positions:
+          - {stance: Support adoption as it is, by: [Frank Mock], refs: [a6]}
+          - {stance: Support only if the seed TLV is optional, by: [Alice Example, Bob Sample, Carol Test], refs: [a2, a3, a4]}
+        status: open
+        evidence: null
+        refs: [a1, a2, a3, a4, a6]
+      - issue: Whether the seed TLV in Section 4 is optional or mandatory
+        positions:
+          - {stance: Make it optional, by: [Alice Example, Bob Sample, Carol Test], refs: [a2, a3, a4]}
+          - {stance: Keep it mandatory for consistent hashing, by: [Dan Placeholder, Frank Mock], refs: [a5, a6]}
+        status: open
+        evidence: null
+        refs: [a2, a3, a4, a5, a6]
+    agreed: []
+    open_questions: ["Will the seed TLV become optional?", "Does conditional support count toward adoption?"]
+    next: ["The adoption call ends 2026-10-30."]
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5, a6]
