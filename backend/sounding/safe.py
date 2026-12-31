@@ -47,6 +47,12 @@ def clean_body(body: dict[str, Any]) -> dict[str, Any]:
             p["url"] = clean_url(p.get("url"))
     for e in out.get("events", []):
         e["url"] = clean_url(e.get("url"))
+        if "mail_url" in e:
+            e["mail_url"] = clean_url(e.get("mail_url"))
+    for d in out.get("documents") or []:
+        d["url"] = clean_url(d.get("url"))
+        for c in d.get("conversations") or []:
+            c["web_url"] = clean_url(c.get("web_url"))
     for i in out.get("items", []):
         i["url"] = clean_url(i.get("url"))
     return out

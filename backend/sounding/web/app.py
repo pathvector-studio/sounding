@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from sounding.config import Settings
+from sounding.digest import event_groups
 from sounding.profile import ProfileError, load_profile
 from sounding.web import auth, queries
 from sounding.web.feed import FEED_LIMIT, build_feed
@@ -62,6 +63,7 @@ class _Env:
         )
         self.env.filters["safe_url"] = queries.clean_url
         self.env.filters["dt"] = lambda v: "" if not v else str(v).replace("T", " ")[:16]
+        self.env.filters["event_groups"] = event_groups  # "Procedural updates" grouped by document (stage 3a)
         self._last_profile_error: str | None = None
 
     def language(self) -> str:
