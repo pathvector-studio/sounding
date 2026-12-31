@@ -219,6 +219,33 @@ PR には `run` の最後の行（費用・所要時間）・モデル名・`com
 - 記録（`backend/eval/runs/<版数>/<モデル>.json`）とベースラインの項目。入力が合成なので記録はコミットしてよい。ただし、生の出力にアドレスの形が出ていれば必須の検査 `address` が落ちているはずなので、コミットする前に中身を見る（`scripts/check-private-info.py` も git フックで検査する）。
 - `FakeProvider` の記録（`provider` が `fake`）は測定ではないので `eval/runs/` に置かない（`validate` が落とす）。
 
+## 前回の記録との差分（ベースラインを取り直したとき）
+`compare` はベースライン（合計の点）と比べて回帰かどうかを決める。`diff` はそれとは別に、**前回の記録と今回の記録**をケースごとに並べた 1 枚を出す。採点はし直さず、記録にある点を読むだけで、判定はしない（回帰の判定は今までどおり `compare`）。
+
+- `run` は、書き込む先（`--out`、なければ `eval/runs/<版数>/<モデル>.json`）に前の記録があれば、**実行の前に**それを読み、表のあとに差分を出す。`--previous <記録>` で比べる相手を指定できる（読めない・形式が違えば何も送らずに終了コード 2）。書き込む先にある記録が壊れているときは警告だけ出して、差分なしで回す。`--diff-report <ファイル>` で差分をファイルにも書く。
+- あとからでも比べられる：`uv run python -m sounding.evalset diff <前回> <今回> [--report <ファイル>]`（終了コード 0、読めなければ 2）。コミット済みの前回の記録と比べるなら、先に `git show HEAD:backend/eval/runs/state-v1/gemini-4-hydrogen.json > /tmp/eval-prev.json` で取り出しておく。
+
+```bash
+# 取り直しの本実行（前回の記録を上書きする。差分は自動で出る）
+time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd <値> --diff-report /tmp/eval-diff.txt
+# キー不要の予行：同じ --out に good → false-agreement の順で回すと、全ケースが BROKE と出る
+scripts/eval-run.sh --fake good --out /tmp/eval-fake.json
+scripts/eval-run.sh --fake false-agreement --out /tmp/eval-fake.json --diff-report /tmp/eval-diff.txt
+```
+
+1 枚の読み方：
+| 部分 | 意味 |
+|---|---|
+| `before:` `after:` | 両方の記録の版数・プロバイダー/モデル・指紋・ケース数。指紋かモデルが違えば `note:` が出る（変化の原因がプロンプトかモデルか分けられない） |
+| `before` `after` 列 | ケースごとの `ok`／`FAIL`／`skip`（回っていない）／`-`（その記録にないケース） |
+| `change` 列 | `same`（両方合格）、`BROKE`（合格→不合格・未実行）、`fixed`（不合格→合格）、`still`（両方不合格）、`new`（今回だけ）、`gone`（前回だけ） |
+| `issues` `status` `citation` | 判定に使う 3 つの点。変わったら `前>今/満点`（満点も変われば `前/満点>今/満点`） |
+| `false_agr` | 今回の根拠のない「合意」の数 |
+| `cost` `time` | ケースごとの費用と所要（ケースの間の待ちは含まない）。変わったら `前>今`。`?` はその記録にない値（2026-12-31 より前の記録はケースごとの費用と所要、全体の所要を持たない） |
+| 下の行 | 合格ケース数・3 つの点・必須の検査の不合格・誤った合意・費用・所要の「前 -> 今」と、`BROKE:` `fixed:` `new:` などのケースの一覧 |
+
+記録には、ケースごとの `cost_usd`・`seconds`（`outputs` の各項目）と全体の `elapsed_seconds` が加わった。どれも省略できる（前の記録もそのまま `validate` を通る）。採点・ベースライン・`compare` には使わない。PR には `compare` の表と判定に加えて、この 1 枚を貼る。
+
 ## 意図的に悪くした版での確認（受け入れ基準 7）
 プロンプトを変えると指紋が変わるので、版数を上げないと `run` は始まらない。手元だけで次のようにして、**コミットしない**。
 1. `prompts/` の根拠の規則を消すなど、文言を悪くする。
