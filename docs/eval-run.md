@@ -80,6 +80,91 @@ LLM_MODEL_MAIN=gemini-4-hydrogen
 - 無料枠はレート制限が厳しい。`rate_limited` で止まったら `--pause-seconds 20`〜`30` を付ける。
 - `400` で落ちたら、互換レイヤーが受け付けないフィールドがある。記録の `failed:http_400` を添えて報告する（このリポジトリでは実モデルで確かめていない）。
 
+## キーを入手したら：Gemini 無料枠でそのまま回す（コピペ用）
+checkout の最上位で、上から順に貼る。**キーの値はどこにも貼らない**（エディタで環境ファイルに書くだけ）。外部送信は手順 4 だけ。
+
+### 1. 最新にする
+```bash
+git switch main
+git pull
+```
+
+### 2. 環境ファイルを作る（キーはエディタで入れる）
+```bash
+mkdir -p ~/.config/sounding
+(umask 077; cat > ~/.config/sounding/eval.env <<'EOF'
+LLM_PROVIDER=openai
+LLM_API_KEY=
+LLM_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL_MAIN=gemini-4-hydrogen
+EOF
+)
+chmod 600 ~/.config/sounding/eval.env
+${EDITOR:-vi} ~/.config/sounding/eval.env      # LLM_API_KEY= の右に Google AI Studio のキーを貼って保存
+grep -c '^LLM_API_KEY=.' ~/.config/sounding/eval.env   # 1 なら入っている（値は表示しない）
+```
+
+### 3. 予行（キー不要・何も外に送らない）
+テストと、**本番と同じ `scripts/eval-run.sh --env-file` の経路**を手元のモック LLM サーバー（`python -m sounding.evalmock`、OpenAI 互換・127.0.0.1 だけで待つ）に向けて通す。
+```bash
+scripts/test.sh tests/test_evalset.py tests/test_eval_mock_server.py
+```
+端末 A（モックを起動したままにする）：
+```bash
+cd backend
+uv run python -m sounding.evalmock --port 8765 --no-usage
+```
+端末 B：
+```bash
+cat > "${TMPDIR:-/tmp}/sounding-mock.env" <<'EOF'
+LLM_PROVIDER=openai
+LLM_API_KEY=mock-not-a-key
+LLM_API_BASE=http://127.0.0.1:8765/v1
+LLM_MODEL_MAIN=gemini-4-hydrogen
+EOF
+scripts/eval-run.sh --env-file "${TMPDIR:-/tmp}/sounding-mock.env" --budget-usd 4 --out "${TMPDIR:-/tmp}/sounding-eval-mock.json"
+```
+- 期待：`REAL RUN: ... provider 'openai'` の表示（モックに向いているので外には出ない）→ 8 ケースすべて `ok`・満点 → 最後の行 `cost: $… time: …s record: …/sounding-eval-mock.json`、終了コード 0。`no usage` の警告が呼び出しごとに出る（`--no-usage` でわざと usage を返していない）。費用は 1 回約 $0.33 の上限見積もりで、合計は $4 未満。
+- モックはケースの順に 1 回分だけ答える。もう一度回すときは端末 A を Ctrl-C で止めて起動し直す。`--no-usage` を外すと usage ありの応答になる。
+- `--out` を必ず付ける（付けないと `backend/eval/runs/` に書かれ、測定ではない記録が混ざる）。終わったら端末 A を止め、`rm "${TMPDIR:-/tmp}/sounding-mock.env" "${TMPDIR:-/tmp}/sounding-eval-mock.json"`。
+
+### 4. 本実行（ここで外部送信。無料枠なら請求は 0）
+```bash
+time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 4
+```
+- `--budget-usd 4`：Gemini が `usage` を返さなかったときも 9 回ぶん（上限見積もり約 $0.33 × 9）が収まる値。5 以下なので `--allow-high-budget` は要らない。`usage` が返れば見積もりは $1 前後。
+- `rate_limited` で止まったら、同じコマンドに `--pause-seconds 20` を付けて回し直す（DB は毎回作り直される。記録は上書き）。
+- `config_error` はキー・モデル名、`failed:http_400` は互換レイヤーが受け付けないフィールド（上の節）、`failed:http_401` / `http_403` はキーか権限。
+
+### 5. 記録の検査と比較（キー不要・何も送らない）
+```bash
+cd backend
+uv run python -m sounding.evalset validate
+uv run python -m sounding.evalset rescore
+uv run python -m sounding.evalset compare eval/runs/state-v1/gemini-4-hydrogen.json --report /tmp/eval-report.txt
+```
+最初の 1 回はベースラインがないので終了コード 2 と候補の項目（`{"false_agreed": …, "mandatory_failures": …, "max": {…}, "points": {…}}`）が出る。全 8 ケースが回った記録なら、それを `backend/eval/baseline.json` に `{"state-v1": {"gemini-4-hydrogen": <候補>}}` の形で書き、同じ `compare` をもう一度実行して終了コード 0 を確かめる。
+
+### レポートの読み方
+`run` と `compare` が出す表（1 行 1 ケース）：
+
+| 列 | 意味 |
+|---|---|
+| `result` | `ok` 合格／`FAIL` 必須の検査に落ちた／`skip` 回っていない（理由は `failures` 列） |
+| `issues` `status` `citation` `positions` `next` `changed` | 点／満点。回帰の判定に使うのは `issues`・`status`・`citation` だけ（2 以上下がると回帰） |
+| `false_agr` | 根拠のない「合意」の数。**0 でなければならない** |
+| `failures` | 落ちた必須の検査（`schema` 形式違い・`unknown_ref` 存在しない参照・`not_agreed` 根拠のない合意・`address` アドレスの形・`long_quote` 15 語以上の引用）、または回っていない理由（`budget`・`rate_limited`・`failed:<コード>`） |
+| `total` 行 | 合格ケース数／全ケース数と、必須の検査の不合格の合計 |
+
+`compare --report` のファイル（ベースラインがあるとき）：
+- 1〜2 行目：記録の版数・モデル・指紋・プロバイダー・費用と、比べたベースライン。
+- 表：点ごとの「ベースライン / 今回 / 差」と規則（`regression at -2 or more`、`not judged`、`must be 0`）。
+- `note: the maximum differs …`：満点が違う＝一部のケースしか回っていない（予算・レート制限）かケースが変わった。その記録はベースラインにしない。
+- `failed cases:`：落ちたケースと理由。
+- 最後の行が判定：`no regression against (…)`（終了コード 0）か `REGRESSION: <理由>`（1）。比べられないときは 2。
+
+PR には `run` の最後の行（費用・所要時間）・モデル名・`compare` の表と判定を貼る（下の「PR に書くこと」）。usage なしの応答での予算停止からレポートまでは `tests/test_eval_mock_server.py` が固定している。
+
 ## 結果とベースラインの置き場所
 | もの | 場所 | 誰が書くか | コミット |
 |---|---|---|---|
@@ -87,6 +172,7 @@ LLM_MODEL_MAIN=gemini-4-hydrogen
 | ベースライン | `backend/eval/baseline.json`（`{版数: {モデル: 点}}`） | 人（`compare` の候補を写す） | する（PR で数字の差を見せる） |
 | 比較レポート | `--report` で指定（例 `/tmp/eval-report.txt`） | `compare` | しない（PR 本文に貼る） |
 | `--fake` の記録 | `$TMPDIR/sounding-eval-fake-<variant>.json` | `run --fake` | しない（`eval/runs/` には書けない・置けば `validate` が落とす） |
+| モック LLM サーバーでの予行の記録 | `--out "$TMPDIR/sounding-eval-mock.json"` | `run` | しない（必ず `--out` を付ける） |
 | 受け入れ基準 7 の悪い版の記録 | `--out /tmp/eval-worse.json` | `run` | しない |
 
 ## ベースライン
