@@ -123,7 +123,19 @@ LLM が `none` のままだと、会話は件名とリンクに「（まだ要�
 
 ### 更新
 
-`install.sh` をもう一度実行します（`curl -sSL https://sounding.pathvector.dev/install.sh | bash`、または `~/sounding/install.sh`）。最新のリリースタグに checkout を進めてイメージを作り直します。手元の変更があれば何もせず止まり、`.env` と `config/profile.yaml` には触りません。更新の前に `scripts/backup.sh` でバックアップを取ってください（「バックアップと復元」）。DB の migration は前へ進むだけで、戻せません。戻したいときはバックアップから復元します。リリースごとに `.env` へ足す値があれば、[CHANGELOG.md](CHANGELOG.md) の Upgrade notes に書きます。
+`install.sh` をもう一度実行します（`curl -sSL https://sounding.pathvector.dev/install.sh | bash`、または `~/sounding/install.sh`）。最新のリリースタグに checkout を進めてイメージを作り直します。手元の変更があれば何もせず止まり、`.env` と `config/profile.yaml` には触りません。更新の前に `scripts/backup.sh` でバックアップを取ってください（「バックアップと復元」）。DB の migration は前へ進むだけで、戻せません。戻したいときはバックアップから復元します（下の「前の版に戻す」）。リリースごとに `.env` へ足す値があれば、[CHANGELOG.md](CHANGELOG.md) の Upgrade notes に書きます。
+
+更新のあとに確かめること：`cat VERSION` が新しい版、`docker compose ps` で 3 つとも `healthy`、`docker compose exec sounding-worker python -m sounding status` の `recent job_runs` に `failed` がないこと。worker が `unhealthy` のまま・再起動を繰り返すときは `docker compose logs --tail 50 sounding-worker` で migration のエラーを見ます（[docs/operations.md](docs/operations.md) 5 章）。
+
+**前の版に戻す**（更新前に取ったスナップショットが要る。それより後のデータは失われる）：
+
+```bash
+cd ~/sounding
+scripts/restore.sh --yes --no-start <更新前のスナップショット>   # 今の版のまま DB を戻し、worker と web は止めたままにする
+SOUNDING_REF=v0.1.0 ./install.sh                               # 前の版のタグに戻して作り直し、起動する
+```
+
+順番が大事です。`--no-start` を付けずに戻すと、新しい版の worker が起動して、戻したデータベースを新しい版の形へまた進めてしまいます。逆に先に版を戻すと、古い版の worker は新しい版の migration を知らないので起動できません。先に今の版のまま DB を戻し、そのあとで版を戻します（`restore.sh` は、今の版が知らない migration のスナップショットを、データに触る前に断ります）。この手順は `scripts/drill-restore-upgrade.sh rollback` で使い捨てのインスタンスに通して確かめられます。
 
 ### アンインストール
 
@@ -285,7 +297,7 @@ scripts/restore.sh --check /mnt/nas/sounding/<タイムスタンプ>            
 scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            # 本番の DB を置き換える（先に今の状態をバックアップする）
 ```
 
-`--yes` は、今の状態をバックアップし、`sounding-web` と `sounding-worker` を止め、データベースを作り直してダンプを戻し、行数を確かめてからまた起動します（途中で失敗しても worker と web は起動し直します）。web の読み取り専用ロール `sounding_web` への権限もダンプに入っているので、復元後もそのまま読めます。`config/profile.yaml` と `.env` には触れません（スナップショットの `profile.yaml` は必要なら手でコピーして戻します）。
+`--check` と `--yes` はどちらも、まずスナップショットを使い捨ての DB に戻して行数を確かめ、その migration の版を今の版が知っているかを見ます（新しい版で取ったスナップショットなら、ここで止まり本番のデータには触りません）。`--yes` はそのあと、今の状態をバックアップし、`sounding-web` と `sounding-worker` を止め、データベースを作り直してダンプを戻し、行数を確かめてから今のイメージで起動し直し、`healthy` になるまで待ちます（途中で失敗しても worker と web は起動し直します。`--no-start` を付けると止めたままにします。前の版に戻すときに使います）。web の読み取り専用ロール `sounding_web` への権限もダンプに入っているので、復元後もそのまま読めます。`config/profile.yaml` と `.env` には触れません（スナップショットの `profile.yaml` は必要なら手でコピーして戻します）。
 
 - `BACKUP_DIR` は別のディスクか別のマシンに置いてください。同じディスクのバックアップはそのディスクと一緒に失われます。
 - **`.env` は含まれません**。`WEB_DB_PASSWORD`、`SESSION_SECRET`、LLM のキーなどは自分で安全な場所に控えてください。
@@ -312,7 +324,7 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 - cron の `PATH` は最小限なので、`docker` のあるディレクトリを入れます（macOS の Docker Desktop・OrbStack は `/usr/local/bin` か `/opt/homebrew/bin`、Linux は多くの場合 `/usr/bin`）。
 - cron は `~` を展開しません。絶対パスで書きます。
 - その時刻にマシンが起きている必要があります（macOS ではスリープを切るか `pmset repeat wake` を使う）。
-- ログを時々見てください。失敗はそこにしか出ません。
+- ログを時々見てください。失敗はそこにしか出ません。最新のスナップショットの日付は日次確認（[docs/operations.md](docs/operations.md) 2 章）でも見られます。
 
 ## 運用チェック
 
