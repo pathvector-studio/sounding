@@ -691,19 +691,35 @@ _PARTIAL = (
 )
 INTERRUPTED_MESSAGE = "INTERRUPTED on case {case} (Ctrl-C): " + _PARTIAL
 CRASHED_MESSAGE = "CRASHED on case {case} (an error, see above): " + _PARTIAL
+BUDGET_MESSAGE = (
+    "STOPPED at --budget-usd on case {case}: " + _PARTIAL + " Raise --budget-usd (or lower "
+    "LLM_MAX_OUTPUT_TOKENS if the server returns no usage) so every case fits."
+)
+RATE_LIMITED_MESSAGE = (
+    "STOPPED by the provider's rate limit (HTTP 429, after the SDK's retries) on case {case}: " + _PARTIAL
+    + " Add --pause-seconds 20 to 30."
+)
 # Stops after which the record is not a measurement (the model never ran: billing, auth; or the run was
-# cut short: interrupted, crashed): it is kept out of eval/runs/ and the exit status is 2 (130 on Ctrl-C).
+# cut short: interrupted, crashed, budget, rate_limited): it is kept out of eval/runs/ and the exit
+# status is 2 (130 on Ctrl-C).
 NO_MEASUREMENT_STOPS = {"billing": BILLING_MESSAGE, "auth": AUTH_MESSAGE,
-                        "interrupted": INTERRUPTED_MESSAGE, "crashed": CRASHED_MESSAGE}
+                        "interrupted": INTERRUPTED_MESSAGE, "crashed": CRASHED_MESSAGE,
+                        "budget": BUDGET_MESSAGE, "rate_limited": RATE_LIMITED_MESSAGE}
 STOP_EXIT = {"interrupted": 130}
+# The per-call check inside LLMClient (a case started under the budget, a later call went over it).
+_STOP_ALIASES = {"budget_exceeded": "budget"}
 
 
 def no_measurement_stop(record: dict[str, Any]) -> tuple[str, str] | None:
-    """``(code, message)`` for a run stopped by ``billing``, ``auth``, ``interrupted`` or ``crashed``, or None."""
+    """``(code, message)`` for a run stopped by ``billing``, ``auth``, ``interrupted``, ``crashed``,
+    ``budget`` or ``rate_limited``, or None (every case ran, whatever it scored)."""
     cases = record["cases"]
     for c in cases:
-        _, sep, code = (c["not_run"] or "").rpartition(":")  # the case that hit it is "failed:<code>"
-        if sep and code in NO_MEASUREMENT_STOPS:
+        # the case that hit it is "<outcome>:<code>" (failed:billing, skipped:budget_exceeded), the rest
+        # "<code>"; a stop before a case began (budget) has no such case
+        code = (c["not_run"] or "").rpartition(":")[2]
+        code = _STOP_ALIASES.get(code, code)
+        if code in NO_MEASUREMENT_STOPS:
             not_run = sum(1 for x in cases if x["not_run"])
             return code, NO_MEASUREMENT_STOPS[code].format(
                 case=c["id"], not_run=not_run, total=len(cases), done=len(cases) - not_run)
@@ -1403,7 +1419,8 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     print(f"running {len(cases)} cases with {provider.name}/{provider.model_for('main')} "
           f"(budget ${args.budget_usd}, pause {args.pause_seconds}s)", file=sys.stderr)
     record = run_cases(sf, client, cases, budget_usd=args.budget_usd, pause_seconds=args.pause_seconds)
-    stop = no_measurement_stop(record)  # billing / rejected key (never ran), or interrupted / crashed (partial)
+    # billing / rejected key (never ran), or interrupted / crashed / budget / rate limit (partial)
+    stop = no_measurement_stop(record)
     if stop and not args.out:  # not a measurement: never over a committed record in eval/runs/
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", record["model"])
         path = Path(tempfile.gettempdir()) / f"sounding-eval-{stop[0]}-{safe}.json"

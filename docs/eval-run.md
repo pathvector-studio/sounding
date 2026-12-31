@@ -150,7 +150,7 @@ scripts/eval-run.sh --env-file "${TMPDIR:-/tmp}/sounding-mock.env" --budget-usd 
 time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 6 --allow-high-budget
 ```
 - `--budget-usd 6 --allow-high-budget`：Gemini が `usage` を返さなかったときも 15 回ぶん（上限見積もり約 $0.35 × 15 ≈ $5.2）が収まる値。5 を超えるので `--allow-high-budget` が要る。表示される費用は最高単価での見積もりで、無料枠の実際の請求は 0。`usage` が返れば見積もりは $0.3 前後（8 ケースの初回は $0.16）。`tests/test_eval_mock_server.py` がこの値で全ケースが回りきることを固定している。
-- `rate_limited` で止まったら、同じコマンドに `--pause-seconds 20` を付けて回し直す（DB は毎回作り直される。記録は上書き）。
+- `rate_limited` で止まったら、同じコマンドに `--pause-seconds 20` を付けて回し直す（DB は毎回作り直される。止まった記録は一時ディレクトリに書かれ、`eval/runs/` の記録は回りきったときだけ上書きされる）。
 - `STOPPED: the provider refused the request for billing` と出て終了コード 2 なら、キーのプロジェクトが課金ティア（前払いの残高切れなど。2026-12-31 は HTTP 402「prepayment credits are depleted」で全ケースが未実行・費用 $0）。ケースの問題ではない。課金を有効にしていない無料枠のプロジェクトでキーを発行し直し、環境ファイルのキーを差し替えて同じコマンドを回す。
 - `STOPPED: the provider rejected the API key` と出て終了コード 2 なら、キーの貼り間違い・失効・権限（`failed:auth`、全ケース未実行・費用 $0）。課金の停止とは別の表示。環境ファイルのキーを貼り直して同じコマンドを回す。
 - `config_error` はキー・モデル名の未設定、`failed:http_400` は互換レイヤーが受け付けないフィールド（上の節）。
@@ -163,8 +163,10 @@ time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 6 -
 | `STOPPED: ... rejected the API key` | `failed:auth` → 残り `auth` | 2 | キー | 書かない |
 | `INTERRUPTED on case ...` | 終わったケースは残る。`failed:interrupted` → 残り `interrupted` | 130 | Ctrl-C | 書かない（一時ディレクトリ） |
 | `CRASHED on case ...` | 終わったケースは残る。`failed:crashed` → 残り `crashed` | 2 | 想定外の例外 | 書かない（一時ディレクトリ） |
-| 表の `skip`（`budget`） | `budget` | 1 | `--budget-usd` に達した | 書く（ベースラインにしない） |
-| 表の `skip`（`rate_limited`） | `failed:rate_limited` → 残り `rate_limited` | 1 | レート制限 | 書く（`--pause-seconds` で回し直す） |
+| `STOPPED at --budget-usd on case ...` | 終わったケースは残る。当たったケース（呼び出しの途中なら `skipped:budget_exceeded` など）→ 残り `budget` | 2 | `--budget-usd` に達した | 書かない（一時ディレクトリ `sounding-eval-budget-<モデル>.json`。ベースラインにしない） |
+| `STOPPED by the provider's rate limit on case ...` | 終わったケースは残る。`failed:rate_limited` → 残り `rate_limited` | 2 | レート制限 | 書かない（一時ディレクトリ `sounding-eval-rate_limited-<モデル>.json`。`--pause-seconds` で回し直す） |
+
+`--out` がなければ、止まった記録は `eval/runs/` の完全な記録を上書きしない（前の記録との `diff` も出さない）。`--out` を付けたときはそこに書く。
 
 ### 5. 記録の検査と比較（キー不要・何も送らない）
 ```bash

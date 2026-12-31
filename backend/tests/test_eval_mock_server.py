@@ -93,7 +93,8 @@ def test_no_usage_replies_stop_the_run_at_the_budget_and_the_report_says_so(eval
 
     with MockLLMServer(CASES, usage=False) as server, caplog.at_level("WARNING"):
         eval_env(server)
-        assert ev.main(["run", "--out", str(out), "--budget-usd", "2"]) == 1
+        assert ev.main(["run", "--out", str(out), "--budget-usd", "2"]) == 2  # partial: not a measurement
+    assert "STOPPED at --budget-usd" in capsys.readouterr().err
     assert any("no usage" in r.getMessage() for r in caplog.records)
     assert "mock-not-a-key" not in caplog.text
 
