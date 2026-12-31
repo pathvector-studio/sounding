@@ -6,7 +6,8 @@
 #   scripts/drill-restore-upgrade.sh rollback [--from <tag>] [--ref <branch-or-tag>] [--keep]
 #
 #   restore  install <ref> -> synthetic feed -> digest (webhook once) -> scripts/backup.sh -> a snapshot that claims a
-#            newer migration revision is refused by restore.sh --yes with live data untouched -> destroy the instance
+#            newer migration revision, and one whose db.dump is cut short (with and without the checksum in
+#            MANIFEST), are refused by restore.sh --yes with live data untouched -> destroy the instance
 #            (containers, volume, image, directory) -> install <ref> again into an empty directory -> put .env and
 #            the snapshot's profile.yaml back -> scripts/restore.sh --yes -> the data, profile and .env are the same.
 #   upgrade  install <from> (default: the newest vX.Y.Z tag) -> same data -> scripts/backup.sh -> install.sh again with
@@ -22,7 +23,7 @@
 set -euo pipefail
 
 mode="${1:-}"
-case "$mode" in restore|upgrade|rollback) shift ;; -h|--help|"") sed -n '2,21p' "$0"; exit 0 ;; *) echo "unknown mode: $mode" >&2; exit 2 ;; esac
+case "$mode" in restore|upgrade|rollback) shift ;; -h|--help|"") sed -n '2,22p' "$0"; exit 0 ;; *) echo "unknown mode: $mode" >&2; exit 2 ;; esac
 ref=""
 from=""
 keep=0
@@ -31,7 +32,7 @@ while [ $# -gt 0 ]; do
     --ref) ref="${2:?--ref needs a value}"; shift 2 ;;
     --from) from="${2:?--from needs a value}"; shift 2 ;;
     --keep) keep=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -249,6 +250,41 @@ refuse_newer() {  # <expected fingerprint>
   ok "worker and web kept running"
 }
 
+# A damaged snapshot (db.dump cut in half, as an interrupted copy leaves it) must be refused before restore.sh touches
+# the live database: by the checksum in MANIFEST, and, for a snapshot without one (older backup.sh), by the throwaway
+# restore. Neither may take the pre-restore backup, leave the throwaway database behind or stop worker and web.
+refuse_damaged() {  # <expected fingerprint>
+  step "a damaged snapshot (db.dump cut short): scripts/restore.sh --yes refuses it, live data untouched"
+  local d="${work}/damaged" size out n_before case_ expect
+  n_before="$(find "$backups" -mindepth 1 -maxdepth 1 -name '2*Z' | wc -l | tr -d ' ')"
+  size="$(wc -c < "${snap}/db.dump" | tr -d ' ')"
+  for case_ in checksum no-checksum; do
+    rm -rf "$d"; mkdir -p "$d"
+    head -c "$((size / 2))" "${snap}/db.dump" > "${d}/db.dump"
+    if [ "$case_" = checksum ]; then
+      cp "${snap}/MANIFEST" "${d}/MANIFEST"
+      grep -q '^dump_sha256=' "${d}/MANIFEST" || fail "backup.sh did not record dump_sha256 in MANIFEST"
+      expect="does not match the checksum in MANIFEST"
+    else
+      grep -v '^dump_sha256=' "${snap}/MANIFEST" > "${d}/MANIFEST"
+      expect="could not be restored into a throwaway database"
+    fi
+    if out="$(cd "$dir" && BACKUP_DIR="$backups" scripts/restore.sh --yes "$d" 2>&1)"; then
+      echo "$out" >&2; fail "restore.sh --yes accepted a damaged snapshot (${case_})"
+    fi
+    printf '%s\n' "$out" | grep -q "$expect" || { echo "$out" >&2; fail "restore.sh failed for another reason (${case_})"; }
+    ok "refused (${case_}): ${expect}"
+  done
+  compare "$1" "$(fingerprint)" "after the refused restores"
+  [ "$(find "$backups" -mindepth 1 -maxdepth 1 -name '2*Z' | wc -l | tr -d ' ')" = "$n_before" ] \
+    || fail "restore.sh took a pre-restore backup although the snapshot was refused"
+  [ "$(psql_q "select count(*) from pg_database where datname = 'sounding_restore_check'")" = 0 ] \
+    || fail "the throwaway database sounding_restore_check was left behind"
+  [ "$(compose ps --status running --services | grep -c '^sounding-\(worker\|web\)$')" = 2 ] \
+    || fail "worker and web are not running after the refused restores"
+  ok "no pre-restore backup taken, no throwaway database left, worker and web kept running"
+}
+
 upgrade_to() {  # <ref>: the update path in README (install.sh again with the new ref)
   step "upgrade: install.sh again with ${1} (the update path in README)"
   rm -f "${dir}/docker-compose.override.yml"   # test the new version's own compose file
@@ -264,6 +300,7 @@ if [ "$mode" = restore ]; then
   before="$(fingerprint)"; rev_before="$(alembic_rev)"
   backup
   refuse_newer "$before"
+  refuse_damaged "$before"
   mkdir -m 700 "$vault"; cp -p "${dir}/.env" "${vault}/.env"
   ok ".env kept aside (as the operator keeps it outside the backup)"
 
