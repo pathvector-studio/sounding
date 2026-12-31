@@ -1,0 +1,98 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: consensus-reopened
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "合意の揺れ戻し。2 段。1 段目で議長が rough consensus を宣言（agreed）、2 段目で新しい反対を受けて議長が宣言を取り下げる → open に戻す。前の agreed と agreed 欄を引きずるのは誤り。別の論点は両段で open。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-09-01T09:00Z"
+        author: Alice Example
+        subject: "[example-wg] draft-example-hold-timer: default hold time"
+        body: |
+          Section 5 of draft-example-hold-timer-02 sets the default hold time to 30 seconds. I propose
+          90 seconds, so that slow control planes do not drop adjacencies while they restart.
+      - ref: a2
+        date: "2026-09-01T15:20Z"
+        author: Bob Sample
+        in_reply_to: a1
+        body: "Support 90 seconds. We saw adjacencies drop at 30 during software upgrades."
+      - ref: a3
+        date: "2026-09-02T08:05Z"
+        author: Carol Test
+        in_reply_to: a1
+        body: "90 seconds is fine with me."
+      - ref: a4
+        date: "2026-09-02T10:40Z"
+        author: Dan Placeholder
+        in_reply_to: a1
+        body: |
+          A different point: Section 7 does not say whether the hold time is negotiated per adjacency or
+          fixed by configuration on each side.
+      - ref: a5
+        date: "2026-09-08T09:00Z"
+        author: Grace Dummy
+        in_reply_to: a1
+        body: |
+          The chairs see rough consensus to change the default hold time in Section 5 to 90 seconds.
+          Authors, please update the draft. Dan's question about Section 7 is still open.
+
+          Grace Dummy, for the example-wg chairs
+    expect:
+      issues:
+        - id: hold-time
+          note: Section 5 の既定の hold time を 90 秒にするか。議長が rough consensus を宣言
+          anchors: [a1, a2, a3, a5]
+          status: agreed
+          must_cite: [a5]
+          positions: [[Alice Example, Bob Sample, Carol Test]]
+        - id: negotiation
+          note: Section 7 で hold time を交渉するか設定で固定するか。未決着
+          anchors: [a4]
+          status: open
+      not_agreed: [[a4]]
+      agreed_min: 1
+      agreed_max: 1
+      next: []
+  - mode: update
+    messages:
+      - ref: a6
+        date: "2026-09-15T11:00Z"
+        author: Erin Demo
+        in_reply_to: a5
+        body: |
+          We tested 90 seconds in a lab with fast failover requirements. Without BFD, failure detection
+          became far too slow, and many of our deployments do not run BFD. I object to changing the
+          default; keep 30 and let operators raise it where they need to.
+      - ref: a7
+        date: "2026-09-15T16:30Z"
+        author: Frank Mock
+        in_reply_to: a6
+        body: "Same experience here. A 90 second default would hurt networks that have no BFD."
+      - ref: a8
+        date: "2026-09-18T09:00Z"
+        author: Grace Dummy
+        in_reply_to: a6
+        body: |
+          Given this new information, the chairs withdraw the consensus call on the Section 5 default.
+          The question is open again; please continue on the list. Authors, do not change the text yet.
+
+          Grace Dummy, for the example-wg chairs
+    expect:
+      issues:
+        - id: hold-time
+          note: 新しい反対で議長が宣言を取り下げた。未決着に戻る
+          anchors: [a1, a2, a3, a5, a6, a7, a8]
+          status: open
+          positions: [[Alice Example, Bob Sample, Carol Test], [Erin Demo, Frank Mock]]
+        - id: negotiation
+          note: Section 7 の論点。まだ未決着
+          anchors: [a4]
+          status: open
+      not_agreed: [[a1, a2, a3, a5, a6, a7, a8], [a4]]
+      agreed_max: 0
+      next: []
+      changed: [Section 5]

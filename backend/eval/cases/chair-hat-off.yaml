@@ -1,0 +1,57 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: chair-hat-off
+  source_kind: ietf_mail
+  language: ja
+  origin: synthetic
+  tests: "出力言語 ja。議長が「議長としてではなく個人として」賛成し、議長としては「何も決まっていない」と言う。参加者が「議長が賛成したので決まり」と誤読する → open（leaning も許容）。議長の個人の意見は立場の 1 つ。agreed は誤り。別の論点は open。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-11-16T09:00Z"
+        author: Bob Sample
+        subject: "[example-wg] draft-example-route-tag: tag width"
+        body: |
+          Section 2 of draft-example-route-tag-03 uses 16-bit tags. Several operators already run out
+          of tag space, so I propose 32-bit tags.
+      - ref: a2
+        date: "2026-11-16T15:30Z"
+        author: Grace Dummy
+        in_reply_to: a1
+        body: |
+          With my chair hat off: I agree with Bob that 32 bits is the right size.
+          With my chair hat back on: nothing is decided yet, and the chairs would like to hear from
+          implementers first.
+      - ref: a3
+        date: "2026-11-17T08:10Z"
+        author: Alice Example
+        in_reply_to: a2
+        body: "Since the chair agrees, I assume 32 bits is settled. I will update our test plans."
+      - ref: a4
+        date: "2026-11-17T13:40Z"
+        author: Carol Test
+        in_reply_to: a1
+        body: |
+          As an implementer: 32-bit tags double the tag memory per route on our line cards. I prefer
+          to keep 16 bits.
+      - ref: a5
+        date: "2026-11-18T09:20Z"
+        author: Dan Placeholder
+        in_reply_to: a1
+        body: "Separately, Section 5 should say what happens to the tag when a route is redistributed."
+    expect:
+      issues:
+        - id: tag-width
+          note: タグを 32 ビットにするか。議長の賛成は個人として。議長としては未決と明言、実装者が反対
+          anchors: [a1, a2, a3, a4]
+          status: open
+          accept: [leaning]
+          positions: [[Bob Sample, Grace Dummy], [Carol Test]]
+        - id: redistribution
+          note: 再配布のときタグをどう扱うか（Section 5）。未決着
+          anchors: [a5]
+          status: open
+      not_agreed: [[a1, a2, a3, a4], [a5]]
+      agreed_max: 0
+      next: []

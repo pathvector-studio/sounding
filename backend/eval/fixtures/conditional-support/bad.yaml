@@ -1,0 +1,23 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: conditional support counted as agreement to adopt
+  target: not_agreed
+  set: {issues/0/status: agreed, issues/0/evidence: Four participants support adoption.}
+- name: an agreed entry for the unmet condition
+  target: not_agreed
+  append: {agreed: {text: The seed TLV becomes optional., refs: [a2, a3, a4]}}
+- name: fabricated ref
+  target: unknown_ref
+  append: {sources_used: a7}
+- name: long quote from the author
+  target: long_quote
+  set:
+    issues/1/positions/1/stance: the TLV has to be mandatory, otherwise the hash is not consistent across vendors and flows get reordered
+- name: the TLV issue is missing
+  target: issues
+  drop: [issues/1]
+- name: the deadline is missing from next
+  target: next
+  set: {next: []}
+- name: an e-mail address in an open question
+  target: address
+  set: {open_questions/0: "Will the seed TLV become optional? (ask dan@example.com)"}

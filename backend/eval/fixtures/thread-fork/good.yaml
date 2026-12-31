@@ -1,0 +1,23 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: The chairs settled the probe interval at 5 seconds; a forked sub-thread on withdrawal is still split.
+    issues:
+      - issue: Default probe interval in Section 3
+        positions:
+          - {stance: Use 5 seconds, by: [Alice Example, Bob Sample], refs: [a1, a2]}
+        status: agreed
+        evidence: The chairs declared rough consensus for 5 seconds.
+        refs: [a6]
+      - issue: How many failed probes before the route is withdrawn (Section 4)
+        positions:
+          - {stance: Withdraw after three failures in a row, by: [Carol Test, Dan Placeholder, Frank Mock], refs: [a3, a4, a7]}
+          - {stance: One failure must be enough, by: [Erin Demo], refs: [a5]}
+        status: open
+        evidence: null
+        refs: [a3, a4, a5, a7]
+    agreed:
+      - {text: The default probe interval becomes 5 seconds., refs: [a6]}
+    open_questions: ["One failed probe or three before withdrawal?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5, a6, a7]
