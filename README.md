@@ -2,7 +2,7 @@
 
 > 一次情報の「議論の現在地」を測る、技術者向けのセルフホスト型ダイジェスト。
 
-**In English:** Sounding is a self-hosted daily digest for network engineers. It fetches the IETF mailing lists and RSS / Atom feeds you choose, keeps what matches your interest profile, and summarizes, per thread, where the discussion stands (what is contested, what is agreed, what is still open), with links to the sources. It runs with Docker Compose on your machine and uses your own Anthropic or OpenAI key (the default sends nothing to an LLM). Preview release; the documentation is in Japanese. Overview in English: https://sounding.pathvector.dev/en/ — install: `curl -sSL https://sounding.pathvector.dev/install.sh | bash`. Security reports: [SECURITY.md](SECURITY.md). Questions and bugs: [GitHub Issues](https://github.com/pathvector-studio/sounding/issues). MIT licensed.
+**In English:** Sounding is a self-hosted daily digest for network engineers. It fetches the IETF mailing lists and RSS / Atom feeds you choose, keeps what matches your interest profile, and summarizes, per thread, where the discussion stands (what is contested, what is agreed, what is still open), with links to the sources. It runs with Docker Compose on your machine and uses your own key for Anthropic, OpenAI or an OpenAI-compatible server set with `LLM_API_BASE` (the default sends nothing to an LLM). Preview release; the documentation is in Japanese. Overview in English: https://sounding.pathvector.dev/en/ — install: `curl -sSL https://sounding.pathvector.dev/install.sh | bash`. Security reports: [SECURITY.md](SECURITY.md). Questions and bugs: [GitHub Issues](https://github.com/pathvector-studio/sounding/issues). MIT licensed.
 
 ## 名前について
 
@@ -38,7 +38,7 @@
 
 - **セルフホスト / OSS**：Docker Compose で動く。データは自分の手元に置く
 - **まずは狭く、将来は広く**：最初は RSS と IETF メーリングリストだけ。情報源はアダプタで足していく（GitHub、ほかの ML、ほかの標準化団体など）
-- **LLM は BYO キー**：Anthropic / OpenAI を切り替えられる抽象化。キーは利用者が `.env` に設定する
+- **LLM は BYO キー**：Anthropic / OpenAI（と OpenAI 互換のサーバー）を切り替えられる抽象化。キーは利用者が `.env` に設定する
 - **全文は再配布しない**：要約と出典リンクのみを出す（[docs/DESIGN.md](docs/DESIGN.md#7-著作権への配慮)）
 - **差分だけ要約する**：スレッドの前回の状態＋新着メッセージだけを LLM に渡し、コストを抑える
 
@@ -152,6 +152,7 @@ SOUNDING_DIR=~/sounding-2 SOUNDING_INSTANCE=sounding-2 SOUNDING_PORT=8081 \
 
 - `LLM_PROVIDER=anthropic` または `openai`、`LLM_API_KEY`（利用者自身のキー）
 - `LLM_MODEL_MAIN`（「現在地」の生成）と `LLM_MODEL_CHEAP`（長い会話の分割要約）。anthropic は空か `change-me` のままなら既定（main `claude-opus-5-5`、cheap `claude-haiku-5-5`）。openai は既定がないので両方を明示する
+- `LLM_API_BASE`（`openai` のときだけ）：OpenAI 互換のサーバー（Ollama、vLLM、Gemini の互換エンドポイントなど）の URL。空なら OpenAI。単価表にないモデルの費用は表のいちばん高い単価で見積もり、トークン数を返さないサーバーは上限で数えるので、予算の上限は効いたままです
 - `LLM_DAILY_BUDGET_USD`（既定 1.00。0 は無制限）
 
 要約は毎日 06:00（`TZ`）に worker が実行します。手動では次のとおりです。
@@ -327,12 +328,12 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 [CONTRIBUTING.md](CONTRIBUTING.md) を読んでください（手元の準備、テスト、PR の約束事）。
 
 - 方針・確定済みの判断・ルールは [AGENTS.md](AGENTS.md)、秘密の置き場所は [LOCAL_DEV.md](LOCAL_DEV.md)
-- 進め方は [specs/agent-workflow.md](specs/agent-workflow.md)、リリースは [RELEASING.md](RELEASING.md)、変更履歴は [CHANGELOG.md](CHANGELOG.md)
+- 進め方は [specs/agent-workflow.md](specs/agent-workflow.md)、リリースは [RELEASING.md](RELEASING.md)（タグの前に機械で決められる確認は `scripts/preflight.py` でまとめて実行）、変更履歴は [CHANGELOG.md](CHANGELOG.md)
 - 紹介サイト（`sounding.pathvector.dev`）はこのリポジトリの `site/`
 
 ### 「現在地」の評価セット（開発用）
 
-[specs/eval-set.md](specs/eval-set.md) の段 A。合成のスレッドと「正解の現在地」（`backend/eval/cases/`）を、LLM を使わない採点器で採点する。テスト（`scripts/test.sh`）は採点器の自己テスト（`backend/eval/fixtures/` の良い出力・悪い出力）と、`FakeProvider` で本番の経路を通す実行を含み、外部の LLM には接続しない。
+[specs/eval-set.md](specs/eval-set.md) の段 A と、段 B の準備（キーなしの予行・実行の歯止め）。段 B の実モデルでの実行とベースライン（`eval/baseline.json`）はまだない。合成のスレッドと「正解の現在地」（`backend/eval/cases/`）を、LLM を使わない採点器で採点する。テスト（`scripts/test.sh`）は採点器の自己テスト（`backend/eval/fixtures/` の良い出力・悪い出力）と、`FakeProvider` で本番の経路を通す実行を含み、外部の LLM には接続しない。
 
 - **プロンプトを変えたら**（`prompts/`・`STATE_SCHEMA`・ユーザー側の組み立て）`state.py` の `STATE_PROMPT_VERSION` を上げ、`sounding/evalset.py` の `KNOWN_FINGERPRINTS` に新しい版数と指紋を足す。忘れるとテストが落ちる（指紋は `check` が出す）。
 - ケースを足すときは 1 ケース 1 ファイル。名前・draft 名（`draft-example-…`）・本文はすべて架空にし、アドレス・URL・Message-ID は書かない（読み込みで落ちる）。

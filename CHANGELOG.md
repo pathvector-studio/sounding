@@ -17,6 +17,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 - `scripts/drill-restore-upgrade.sh` (`docs/restore-upgrade-drill.md`): on a throwaway instance with synthetic data, checks that a backup restored into a freshly reinstalled instance, and an update with `install.sh` from the previous release, keep every row, the profile and `.env`. README gains the steps to restore onto a fresh machine.
 - Maintainers: `scripts/preflight.py` runs the release checks a machine can decide in one command (version copies, CHANGELOG sections, required documents and links, private-info, production licenses, compose with `.env.example`, the site's `/install.sh` redirect, a clean tree) and says which check failed and why. Offline; it never reads `.env`. Nothing changes for users.
 
+- Maintainers: `docs/release-notes-draft.md` drafts the next release's notes from this section (version left open). The README now says an OpenAI-compatible server can be used with `LLM_API_BASE` and that the evaluation set has no real-model baseline yet. Nothing changes for users.
 - `GET /readyz` on the web UI: `ok` when the database can be read, `503 not ready` otherwise (no details, no login). The web container's healthcheck now uses it, so `docker compose ps` shows `unhealthy` while the database is down. `docs/operations.md` (linked from the README) gives the daily check, how to read the logs and the order to look in when something breaks; a failed email / webhook delivery is now logged at `WARNING` (was `INFO`) so it shows up there.
 
 ### Fixed
