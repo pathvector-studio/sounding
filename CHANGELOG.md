@@ -6,23 +6,29 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ## [Unreleased]
 
+### Changed
+- Introduction site (https://sounding.pathvector.dev, Japanese and English): an example of a "where it stands" entry, what Sounding does today (delivery channels, OpenAI-compatible servers including Gemini, operations), how summary quality is checked on synthetic cases, what has landed since v0.1.0, a fuller "what is sent where", and links to releases, the CHANGELOG, SECURITY.md and PathVector Studio.
+
 ### Added
 - Draft spec for an evaluation set and prompt regression tests for "where it stands" (`specs/eval-set.md`); nothing changes in how Sounding runs yet.
 - Developers: an evaluation set for "where it stands" (8 synthetic threads with their expected state) and a scorer that needs no LLM, run in the tests; a prompt change now fails the tests until `STATE_PROMPT_VERSION` is bumped. `python -m sounding.evalset` (`check`, `rescore`, `compare`, and a manual `run` that sends nothing while `LLM_PROVIDER=none`). Nothing changes for users.
 - Developers: the evaluation set checks the format of run records and the baseline (`python -m sounding.evalset validate`), `compare` shows each score next to the baseline, and `docs/eval-run.md` explains how to run it with your own key (what is sent out, where the key stays). Nothing changes for users.
 - Developers: `scripts/eval-run.sh` runs the evaluation set against a throwaway database it starts and removes; `--fake good` / `--fake false-agreement` rehearse the whole run with no key and nothing sent. A real run now stops the remaining cases after a rate limit, can pause between cases (`--pause-seconds`), and refuses a `--budget-usd` above 5 without `--allow-high-budget`. Nothing changes for users.
 - Developers: the evaluation-set spec, its five scoring decisions and the expected answers of the 8 synthetic cases are approved (2026-12-31), so `docs/eval-run.md` is ready for the first real-model run; no scoring or behaviour change. Nothing changes for users.
+- Developers: the first real-model record of the evaluation set (`gemini-4-hydrogen`) and its baseline entry, re-scored after the pairing fix under Fixed (8/8 cases; `specs/eval-set-decisions.md`). Nothing changes for users.
 - `docs/manual-checks.md`: the exact steps to verify the Tailscale mode on your tailnet and webhook delivery to a real Discord / Slack channel; webhook idempotency and the daily LLM budget are now covered by end-to-end tests.
 - `scripts/smoke-fresh-install.sh` (`docs/fresh-install-smoke.md`): installs a throwaway instance with `install.sh`, checks health, fetches a synthetic local feed, builds a digest and checks the webhook lands exactly once and reruns send nothing, then removes everything. Local only; nothing is sent outside the machine.
 - `scripts/drill-restore-upgrade.sh` (`docs/restore-upgrade-drill.md`): on a throwaway instance with synthetic data, checks that a backup restored into a freshly reinstalled instance, and an update with `install.sh` from the previous release, keep every row, the profile and `.env`. README gains the steps to restore onto a fresh machine.
 - Maintainers: `scripts/preflight.py` runs the release checks a machine can decide in one command (version copies, CHANGELOG sections, required documents and links, private-info, production licenses, compose with `.env.example`, the site's `/install.sh` redirect, a clean tree) and says which check failed and why. Offline; it never reads `.env`. Nothing changes for users.
 
+- Maintainers: `docs/release-notes-draft.md` drafts the next release's notes from this section (version left open). The README now says an OpenAI-compatible server can be used with `LLM_API_BASE` and where the evaluation set's first real-model record and baseline are. Nothing changes for users.
 - `GET /readyz` on the web UI: `ok` when the database can be read, `503 not ready` otherwise (no details, no login). The web container's healthcheck now uses it, so `docker compose ps` shows `unhealthy` while the database is down. `docs/operations.md` (linked from the README) gives the daily check, how to read the logs and the order to look in when something breaks; a failed email / webhook delivery is now logged at `WARNING` (was `INFO`) so it shows up there.
 
 ### Fixed
 - A second instance on the same machine (`SOUNDING_INSTANCE`) now builds its own image (`<SOUNDING_INSTANCE>-app:local`) instead of retagging the first one's; README gains a pre-read install, first digest, uninstall and support sections, plus `SECURITY.md` and `CONTRIBUTING.md`.
 - OpenAI-compatible servers: Gemini's endpoint (`LLM_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai/`) gets `max_tokens` instead of `max_completion_tokens`, and a server that returns no token usage is charged the upper bound, so the daily budget still stops it. `docs/eval-run.md` shows a Gemini free-tier example (synthetic cases only: free-tier input is used by Google to improve its products).
 - `docker compose up -d --build` no longer recreates `sounding-worker` and `sounding-web` when nothing changed: only the worker builds the shared image now, so it is built once and keeps its id.
+- Developers: the evaluation-set scorer pairs expected and output issues by the largest total ref overlap instead of greedily, so the result no longer depends on the order the model lists its issues (a tie had failed a correct `gemini-4-hydrogen` answer as a false agreement); `rescore --write` re-scores a stored record from its raw outputs without calling the model. Nothing changes for users.
 
 ## [0.1.0] - 2026-11-12
 
