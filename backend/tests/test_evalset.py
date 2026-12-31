@@ -685,6 +685,31 @@ def test_runner_stops_after_a_rate_limit(session):
     assert fake.calls == 1 and pauses == []
 
 
+def test_runner_stops_at_the_first_billing_refusal(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"], CASES["parked-to-interim"]]
+    fake, client = fake_client(sf, LLMError("billing"))
+    pauses = []
+    record = ev.run_cases(sf, client, cases, pause_seconds=3, sleep=pauses.append)
+    assert [c["not_run"] for c in record["cases"]] == ["failed:billing", "billing", "billing"]
+    assert fake.calls == 1 and pauses == [] and record["cost_usd"] == "0"
+    assert ev.validate_record(record, CASES) == []
+    msg = ev.billing_stop(record)
+    assert "plus-ones-only" in msg and "3 of 3 case(s)" in msg and "free-tier project" in msg
+
+
+def test_billing_stop_is_none_for_other_failures(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    _, client = fake_client(sf, LLMError("http_500"))
+    record = ev.run_cases(sf, client, [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]])
+    assert [c["not_run"] for c in record["cases"]] == ["failed:http_500", "failed:http_500"]  # an ordinary failure goes on
+    assert ev.billing_stop(record) is None
+
+
 def test_runner_pauses_between_cases(session):
     sf = get_session_factory()
     cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]]

@@ -666,6 +666,26 @@ def fixture_outputs(variant: str) -> Callable[[Case], list[dict[str, Any]]]:
 
 # --- runner (R10) --------------------------------------------------------------------------------
 
+STOP_CODES = ("rate_limited", "billing")  # a case ending in one of these stops the run (run_cases)
+BILLING_MESSAGE = (
+    "STOPPED: the provider refused the request for billing (HTTP 402, no credit, quota or prepaid balance "
+    "used up) on case {case}. This is the key's billing tier or balance, not a result of the cases: "
+    "{not_run} of {total} case(s) have no model output, so the record is not a measurement (do not commit "
+    "or compare it). The key itself may well be valid. Issue a key from a free-tier project (or add credit to this "
+    "one), then run again on a fresh database (docs/eval-run.md)."
+)
+
+
+def billing_stop(record: dict[str, Any]) -> str | None:
+    """The message for a run stopped by a ``billing`` failure, or None."""
+    cases = record["cases"]
+    first = next((c["id"] for c in cases if c["not_run"] and c["not_run"].endswith(":billing")), None)
+    if first is None:
+        return None
+    not_run = sum(1 for c in cases if c["not_run"])
+    return BILLING_MESSAGE.format(case=first, not_run=not_run, total=len(cases))
+
+
 @dataclass
 class StepRun:
     raw: Any
@@ -766,7 +786,9 @@ def run_cases(
     Guards for a real model: stops before a case once ``budget_usd`` is spent (``not_run: budget``),
     and stops after the first case that ends in ``rate_limited`` (the SDK has already retried), so the
     remaining cases are ``not_run: rate_limited`` instead of each being retried into the limit again.
-    ``pause_seconds`` waits between cases (calls are already sequential).
+    A ``billing`` failure (HTTP 402, no credit, quota used up) stops the run the same way at once
+    (``not_run: billing``): every further request would be refused the same way, and it says nothing
+    about the cases. ``pause_seconds`` waits between cases (calls are already sequential).
 
     Each output also keeps what the case cost and how long it took (pauses excluded), and the record
     keeps the whole run's time, so ``diff`` can show them next to an earlier run (not scored).
@@ -787,8 +809,8 @@ def run_cases(
         case_started = clock()
         steps = run_case(session_factory, client, case)
         case_seconds = round(clock() - case_started, 1)
-        if steps and steps[-1].code == "rate_limited":
-            stop = "rate_limited"
+        if steps and steps[-1].code in STOP_CODES:
+            stop = steps[-1].code
         case_cost = sum((s.cost_usd for s in steps), Decimal(0))
         spent += case_cost
         scores = []
@@ -1301,12 +1323,18 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     print(f"running {len(cases)} cases with {provider.name}/{provider.model_for('main')} "
           f"(budget ${args.budget_usd}, pause {args.pause_seconds}s)", file=sys.stderr)
     record = run_cases(sf, client, cases, budget_usd=args.budget_usd, pause_seconds=args.pause_seconds)
+    billing = billing_stop(record)
+    if billing and not args.out:  # not a measurement: never over a committed record in eval/runs/
+        path = Path(tempfile.gettempdir()) / f"sounding-eval-billing-{re.sub(r'[^A-Za-z0-9._-]', '_', record['model'])}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_record(path, record)
     print(format_table(record))
-    if previous is not None:
+    if previous is not None and not billing:  # a billing stop is not a measurement: nothing to diff
         _emit_diff(previous, record, args.diff_report)
     print(f"cost: ${record['cost_usd']}  time: {record['elapsed_seconds']:.0f}s  record: {path}")
+    if billing:
+        print(billing, file=sys.stderr)
+        return 2
     return 0 if record["totals"]["failed_cases"] == 0 else 1
 
 

@@ -102,7 +102,38 @@ class BaseProvider:
         raise AssertionError("unreachable")  # pragma: no cover
 
 
-def _status_code(status: int) -> str:
+# A refusal because of the account's billing (no credit, quota used up, prepaid balance spent), not the
+# request: retrying or moving on to the next request cannot help. HTTP 402 always; otherwise these
+# structured error codes, or one of these phrases in the error message (Anthropic answers 400 "credit
+# balance is too low"; OpenAI 429 ``insufficient_quota``). The message is only matched, never kept.
+BILLING_ERROR_CODES = frozenset({"insufficient_quota", "billing_hard_limit_reached", "billing_not_active"})
+BILLING_PHRASES = ("credit balance", "prepayment credit", "insufficient_quota", "billing")
+
+
+def _error_fields(body: Any) -> list[str]:
+    """The ``code`` / ``type`` / ``status`` / ``message`` strings of an error body (dict, or Gemini's list)."""
+    if isinstance(body, list):
+        return [s for b in body for s in _error_fields(b)]
+    if not isinstance(body, dict):
+        return []
+    inner = body.get("error")
+    if isinstance(inner, (dict, list)):
+        return _error_fields(inner)
+    return [v for k in ("code", "type", "status", "message") if isinstance(v := body.get(k), str)]
+
+
+def _is_billing(status: int, body: Any) -> bool:
+    if status == 402:
+        return True
+    if not 400 <= status < 500:
+        return False
+    fields = [f.lower() for f in _error_fields(body)]
+    return any(f in BILLING_ERROR_CODES for f in fields) or any(p in f for f in fields for p in BILLING_PHRASES)
+
+
+def _status_code(status: int, body: Any = None) -> str:
+    if _is_billing(status, body):
+        return "billing"
     return "rate_limited" if status == 429 else f"http_{status}"
 
 
@@ -155,7 +186,7 @@ class AnthropicProvider(BaseProvider):
                 },
             )
         except anthropic.APIStatusError as exc:
-            raise LLMError(_status_code(exc.status_code)) from None
+            raise LLMError(_status_code(exc.status_code, exc.body)) from None
         except anthropic.APIError:  # connection, timeout, anything else from the SDK
             raise LLMError("connection_error") from None
         u = response.usage
@@ -246,7 +277,7 @@ class OpenAIProvider(BaseProvider):
                 **limit,
             )
         except openai.APIStatusError as exc:
-            raise LLMError(_status_code(exc.status_code)) from None
+            raise LLMError(_status_code(exc.status_code, exc.body)) from None
         except openai.APIError:
             raise LLMError("connection_error") from None
         # A server that reports no usage must not make the call look free (the budget would never

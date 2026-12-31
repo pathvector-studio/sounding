@@ -129,6 +129,46 @@ def test_no_usage_run_completes_with_the_documented_budget(eval_env, tmp_path):
     assert record["totals"]["failed_cases"] == 0 and Decimal(record["cost_usd"]) < Decimal("6")
 
 
+GEMINI_402 = (402, [{"error": {"code": 402, "message": "Your prepayment credits are depleted.", "status": "PAYMENT_REQUIRED"}}])
+
+
+def test_a_billing_refusal_stops_the_run_at_once_and_says_why(eval_env, tmp_path, capsys, monkeypatch):
+    """2026-12-31: every request of a Gemini run got HTTP 402 (prepaid credits used up) and each case was
+    recorded as an ordinary failure. Now the first 402 stops the run, nothing else is sent, the record
+    stays out of eval/runs/ and the exit status is 2 (no measurement), with the reason spelled out."""
+    monkeypatch.setattr(ev.tempfile, "gettempdir", lambda: str(tmp_path))
+    before = sorted(ev.RUNS_DIR.rglob("*.json"))
+    with MockLLMServer(CASES, usage=True, fail=GEMINI_402) as server:
+        eval_env(server)
+        assert ev.main(["run"]) == 2
+    assert len(server.requests) == 1  # 402 is not retried, and no further case is tried
+    assert sorted(ev.RUNS_DIR.rglob("*.json")) == before
+
+    err = capsys.readouterr().err
+    assert "STOPPED" in err and "billing" in err and "free-tier project" in err
+    assert f"{len(CASES)} of {len(CASES)} case(s)" in err
+    assert "prepayment credits are depleted" not in err  # the provider's message is matched, never printed
+    (path,) = tmp_path.glob("sounding-eval-billing-*.json")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["cost_usd"] == "0"
+    assert record["cases"][0]["not_run"] == "failed:billing"
+    assert {c["not_run"] for c in record["cases"][1:]} == {"billing"}
+    assert ev.validate_record(record, {c.id: c for c in CASES}) == []
+
+
+def test_a_billing_refusal_mid_run_keeps_what_ran(eval_env, tmp_path, capsys):
+    out = tmp_path / "partial.json"
+    first = CASES[0]
+    with MockLLMServer(CASES, usage=True, fail=GEMINI_402, fail_after=len(first.steps)) as server:
+        eval_env(server)
+        assert ev.main(["run", "--out", str(out)]) == 2
+    assert len(server.requests) == len(first.steps) + 1
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["cases"][0]["passed"] and record["cases"][1]["not_run"] == "failed:billing"
+    assert Decimal(record["cost_usd"]) > 0
+    assert f"case {CASES[1].id}" in capsys.readouterr().err
+
+
 def test_mock_server_refuses_requests_past_the_cases():
     with MockLLMServer(CASES[:1], usage=True) as server:
         r = httpx2.post(server.base_url + "/chat/completions",

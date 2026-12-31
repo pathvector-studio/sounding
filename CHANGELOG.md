@@ -13,6 +13,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ### Changed
 - Delivery: a webhook or email that fails in a way the receiver cannot have taken it (`connect_error`, `http_429`, `http_502`–`504`) is tried once more 10 seconds later in the same run instead of waiting a day for the next digest. It still counts as one attempt.
 - Delivery: when the last automatic retry of a channel fails, the worker logs it at ERROR with the `deliver` command to resend by hand, and `status`, the status page and `/api/status` (`gave_up`) say there will be no more automatic retries. Before, it looked the same as the first failure.
+- A provider refusing an LLM call for billing (HTTP 402, no credit, quota or prepaid balance used up) is now recorded as `billing` instead of `http_402` / `rate_limited`. Developers: `python -m sounding.evalset run` stops at the first such refusal, says that the model did not run because of the key's billing tier or balance (not the cases), keeps the record out of `eval/runs/` and exits with 2.
 
 ### Fixed
 - Delivery: the worker and a manual `deliver` / `digest --once` running at the same time no longer send the same digest to the same channel twice; the later one reports `in_progress` and sends nothing (`deliver` exits 1).

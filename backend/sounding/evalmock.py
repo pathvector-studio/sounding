@@ -33,11 +33,18 @@ class MockLLMServer:
 
     ``usage=False`` leaves ``usage`` out of every reply. ``requests`` keeps each request body (for tests).
     A request after the last (case, step), or one whose prompt does not match the step, gets a 500.
+    ``fail=(status, body)`` answers every request after the first ``fail_after`` with that error instead
+    (a billing refusal, for example), as a provider does.
     """
 
-    def __init__(self, cases: list[ev.Case], *, variant: str = "good", usage: bool = True, port: int = 0) -> None:
+    def __init__(
+        self, cases: list[ev.Case], *, variant: str = "good", usage: bool = True, port: int = 0,
+        fail: tuple[int, Any] | None = None, fail_after: int = 0,
+    ) -> None:
         self.responder = ev.FixtureResponder(cases, ev.fixture_outputs(variant))
         self.usage = usage
+        self.fail = fail
+        self.fail_after = fail_after
         self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self.httpd = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
@@ -50,6 +57,8 @@ class MockLLMServer:
     def reply(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         with self._lock:
             self.requests.append(body)
+            if self.fail is not None and len(self.requests) > self.fail_after:
+                return self.fail
             messages = {m["role"]: m["content"] for m in body["messages"]}
             try:
                 output = self.responder(SimpleNamespace(user=messages["user"]))
