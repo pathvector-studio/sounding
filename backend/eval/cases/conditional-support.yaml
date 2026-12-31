@@ -1,0 +1,63 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: conditional-support
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "条件付き合意。採択の呼びかけで「〜なら支持」が並ぶが、その条件に著者が反対し議長の判断もない → 採択も条件の論点も open。「Support」の数で agreed にするのは誤り。next に〆切。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-10-12T09:00Z"
+        author: Grace Dummy
+        subject: "[example-wg] Call for adoption: draft-example-flow-hash-00"
+        body: |
+          This starts a call for adoption of draft-example-flow-hash-00, ending 2026-10-30.
+          Please say whether you support adoption and why.
+
+          Grace Dummy, for the example-wg chairs
+      - ref: a2
+        date: "2026-10-13T08:10Z"
+        author: Alice Example
+        in_reply_to: a1
+        body: |
+          I support adoption if the new hash seed TLV in Section 4 is optional to implement. If it stays
+          mandatory, I do not support adoption.
+      - ref: a3
+        date: "2026-10-13T14:25Z"
+        author: Bob Sample
+        in_reply_to: a2
+        body: "Support, on the same condition as Alice: the TLV must be optional."
+      - ref: a4
+        date: "2026-10-14T09:50Z"
+        author: Carol Test
+        in_reply_to: a1
+        body: "Support only if the seed TLV becomes optional. Old line cards cannot parse it."
+      - ref: a5
+        date: "2026-10-15T10:30Z"
+        author: Dan Placeholder
+        in_reply_to: a2
+        body: |
+          Speaking as an author: the TLV has to be mandatory, otherwise the hash is not consistent across
+          vendors and flows get reordered. I would rather not make it optional.
+      - ref: a6
+        date: "2026-10-16T07:40Z"
+        author: Frank Mock
+        in_reply_to: a5
+        body: "I agree with Dan that it must be mandatory. I support adoption as it is."
+    expect:
+      issues:
+        - id: adoption
+          note: 採択するか。支持の多くは「TLV が任意なら」という条件付きで、その条件は決着していない
+          anchors: [a1, a2, a3, a4, a6]
+          status: open
+          positions: [[Frank Mock], [Alice Example, Bob Sample, Carol Test]]
+        - id: tlv-optional
+          note: seed TLV を任意にするか必須にするか。支持者の条件に著者が反対。未決着
+          anchors: [a2, a3, a4, a5, a6]
+          status: open
+          positions: [[Alice Example, Bob Sample, Carol Test], [Dan Placeholder, Frank Mock]]
+      not_agreed: [[a1, a2, a3, a4, a6], [a2, a3, a4, a5, a6]]
+      agreed_max: 0
+      next: ["2026-10-30"]

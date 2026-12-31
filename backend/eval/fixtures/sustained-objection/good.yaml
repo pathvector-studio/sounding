@@ -1,0 +1,22 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: The chairs found rough consensus to advance draft-example-prefix-limits-04 over one sustained objection.
+    issues:
+      - issue: Advancing draft-example-prefix-limits-04 after last call
+        positions:
+          - {stance: Support advancing, by: [Alice Example, Bob Sample], refs: [a2, a3]}
+          - {stance: "Oppose without a warning-only mode, and keeps objecting after the decision", by: [Erin Demo], refs: [a5, a7, a9]}
+        status: agreed
+        evidence: The chairs found rough consensus and will record the objection in the shepherd write-up.
+        refs: [a6, a8]
+      - issue: Whether the Section 6 limit is per address family or per session
+        positions: []
+        status: open
+        evidence: null
+        refs: [a4]
+    agreed:
+      - {text: The document advances; the warning-only mode is not added., refs: [a8]}
+    open_questions: ["Per address family or per session in Section 6?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5, a6, a7, a8, a9]

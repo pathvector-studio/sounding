@@ -1,0 +1,40 @@
+# Hand-written model output (case refs) per step that the scorer must pass with full points.
+steps:
+  - status_line: The chairs declared rough consensus for a 90 second default hold time; the Section 7 question is open.
+    issues:
+      - issue: Default hold time in Section 5
+        positions:
+          - {stance: Raise the default to 90 seconds, by: [Alice Example, Bob Sample, Carol Test], refs: [a1, a2, a3]}
+        status: agreed
+        evidence: The chairs declared rough consensus for 90 seconds.
+        refs: [a5]
+      - issue: Whether the hold time is negotiated or configured (Section 7)
+        positions: []
+        status: open
+        evidence: null
+        refs: [a4]
+    agreed:
+      - {text: The default hold time becomes 90 seconds; the authors will update the draft., refs: [a5]}
+    open_questions: ["Negotiated or configured hold time?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5]
+  - status_line: The chairs withdrew the consensus on the hold time after a lab report; both questions are open.
+    issues:
+      - issue: Default hold time in Section 5
+        positions:
+          - {stance: Raise the default to 90 seconds, by: [Alice Example, Bob Sample, Carol Test], refs: [a1, a2, a3]}
+          - {stance: Keep 30 seconds because detection is too slow without BFD, by: [Erin Demo, Frank Mock], refs: [a6, a7]}
+        status: open
+        evidence: null
+        refs: [a5, a8]
+      - issue: Whether the hold time is negotiated or configured (Section 7)
+        positions: []
+        status: open
+        evidence: null
+        refs: [a4]
+    agreed: []
+    open_questions: ["30 or 90 seconds for the default hold time?", "Negotiated or configured hold time?"]
+    next: []
+    changed_since_last: The Section 5 hold time went from agreed back to open; the chairs withdrew their consensus call.
+    sources_used: [a1, a2, a3, a4, a5, a6, a7, a8]

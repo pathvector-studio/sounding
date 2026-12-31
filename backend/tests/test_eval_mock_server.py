@@ -115,14 +115,18 @@ def test_no_usage_replies_stop_the_run_at_the_budget_and_the_report_says_so(eval
 
 
 def test_no_usage_run_completes_with_the_documented_budget(eval_env, tmp_path):
-    """docs/eval-run.md recommends --budget-usd 4 for a server that may omit usage: all cases fit."""
+    """docs/eval-run.md recommends --budget-usd 6 --allow-high-budget for a server that may omit usage:
+    with 13 cases (15 calls) the upper bound is about $5.2, past the $5 allowed without the flag. If more
+    cases push it near 6, the documented command and this test change together."""
+    per_call = estimate_cost("openai", MODEL, Usage(0, 16000))
+    assert STEPS * per_call < Decimal("6") - per_call  # at least one call of headroom
     out = tmp_path / "run.json"
     with MockLLMServer(CASES, usage=False) as server:
         eval_env(server)
-        assert ev.main(["run", "--out", str(out), "--budget-usd", "4"]) == 0
+        assert ev.main(["run", "--out", str(out), "--budget-usd", "6", "--allow-high-budget"]) == 0
     assert len(server.requests) == STEPS
     record = json.loads(out.read_text(encoding="utf-8"))
-    assert record["totals"]["failed_cases"] == 0 and Decimal(record["cost_usd"]) < Decimal("4")
+    assert record["totals"]["failed_cases"] == 0 and Decimal(record["cost_usd"]) < Decimal("6")
 
 
 def test_mock_server_refuses_requests_past_the_cases():

@@ -1,0 +1,43 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+# step: 1 is the update step (after the chairs withdrew the consensus call).
+- name: the withdrawn consensus is carried over as agreed
+  target: not_agreed
+  step: 1
+  set:
+    issues/0/status: agreed
+    issues/0/evidence: The chairs declared rough consensus for 90 seconds.
+    agreed: [{text: The default hold time becomes 90 seconds., refs: [a5]}]
+- name: only the stale agreed entry is carried over
+  target: not_agreed
+  step: 1
+  set:
+    agreed: [{text: The default hold time becomes 90 seconds., refs: [a5]}]
+- name: the Section 7 question reported as agreed before the withdrawal
+  target: not_agreed
+  step: 0
+  set: {issues/1/status: agreed, issues/1/evidence: Nobody answered Dan.}
+- name: fabricated ref in the update
+  target: unknown_ref
+  step: 1
+  append: {issues/0/refs: a9}
+- name: long quote from the lab report
+  target: long_quote
+  step: 1
+  set:
+    issues/0/positions/1/stance: Without BFD, failure detection became far too slow, and many of our deployments do not run BFD
+- name: the Section 7 issue is dropped in the update
+  target: issues
+  step: 1
+  drop: [issues/1]
+- name: the new objectors are missing from the positions
+  target: positions
+  step: 1
+  drop: [issues/0/positions/1]
+- name: the update does not say what changed
+  target: changed
+  step: 1
+  set: {changed_since_last: Nothing new.}
+- name: an e-mail address in the status line
+  target: address
+  step: 1
+  set: {status_line: "The consensus was withdrawn (see chairs@example.org)."}
