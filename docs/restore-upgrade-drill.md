@@ -7,6 +7,7 @@ scripts/drill-restore-upgrade.sh restore                 # 今のブランチで
 scripts/drill-restore-upgrade.sh upgrade                 # 最新の vX.Y.Z タグ → 今のブランチ
 scripts/drill-restore-upgrade.sh upgrade --from v0.1.0 --ref main
 scripts/drill-restore-upgrade.sh rollback                # 最新の vX.Y.Z タグ → 今のブランチ → 元のタグに戻す
+scripts/drill-restore-upgrade.sh failed-upgrade          # 最新の vX.Y.Z タグ → migration が失敗する版 → 元のタグ（復元なし）
 scripts/drill-restore-upgrade.sh restore --keep          # 終わっても消さない（消し方を最後に表示する）
 ```
 
@@ -60,6 +61,20 @@ README「更新」の「前の版に戻す」をそのまま踏む。
 | 5 | `install.sh` を `--from` の版で（checkout を戻し、作り直して起動） | 全サービスが healthy |
 | 6 | 指紋を比べる | `VERSION` と alembic の版が更新前と同じ。行・`profile.yaml`・`.env` が同じ。web が配信でき、webhook は `already_sent` |
 
+## `failed-upgrade`: 旧版 → migration が失敗する新版 → 旧版（復元なし）
+
+更新が migration の途中で落ちたとき、DB が更新前のまま残り、前の版がそのまま起動することを確かめる（`docs/operations.md` 5 章 6）。壊れた版は手で用意しない：このリポジトリを一時ディレクトリに clone し、`--ref` の上に使い捨てのコミット（ブランチ `drill-broken`）を 1 つ足す。中身は新しい migration 2 つで、1 つ目は表を作り、数える表の行を変え（`sources` を書き換え、`deliveries` を消す）、2 つ目が失敗する（`SELECT 1 / 0`）。版を飛ばして更新すると、このように複数の migration が 1 回で流れる。
+
+| 段 | 中身 | 確かめること |
+|---|---|---|
+| 1〜2 | `upgrade` の段 1〜2 | 同上（スナップショットは取るが、以下では使わない） |
+| 3 | override を外し、`install.sh` を `drill-broken` で | `install.sh` が「did not become healthy」で止まる。worker のログに migration のエラー（`DivisionByZero`）が出る |
+| 4 | 指紋を比べる（復元はしない） | alembic の版が更新前のまま、1 つ目の migration の表が残っていない、行・`profile.yaml`・`.env` が同じ |
+| 5 | `install.sh` を `--from` の版で（復元なし） | 全サービスが healthy |
+| 6 | 指紋を比べる | `VERSION` と alembic の版が更新前と同じ。行・`profile.yaml`・`.env` が同じ。web が配信でき、webhook は `already_sent` |
+
+migration がまとめて巻き戻ること自体は、`backend/tests/test_migration.py` が CI で毎回確かめる（`env.py` を migration ごとのトランザクションに変えると失敗する）。
+
 ## 外に出ないこと・ほかの Sounding とぶつからないこと
 [新規インストールのスモーク](fresh-install-smoke.md)と同じ。Sounding 自身は外に接続しない（`LLM_PROVIDER=none`、IETF なし、フィードと受け手は使い捨てコンテナの 127.0.0.1）。`install.sh` の取得元はこのリポジトリ（`file://`）。イメージのビルドだけがベースイメージと Python のパッケージを取りに行く。インスタンス名・ポート・イメージ名は毎回別で、ほかのインスタンスには触らない。
 
@@ -69,6 +84,7 @@ README「更新」の「前の版に戻す」をそのまま踏む。
 - 種を入れるのは今のブランチの `smoke-fresh-install-driver.py`。旧版の CLI の出力が変わっていると `upgrade` の段 1 で止まる。
 - 旧版へ戻す経路（`rollback`）は、上と同じ理由で「migration が戻る」ことはまだ試していない（v0.1.0 と現行 main の migration が同じ）。新しい migration を持つ版を出したら、その版から前の版への `rollback` を回す。新しい版のスナップショットを断ることは、`restore` の段 2b が版の名前をずらして代わりに確かめる。
 - v0.1.0 の `restore.sh` には事前の検査と `--no-start` がない。v0.1.0 のまま `restore.sh --yes` を使うとデータを消してから戻すので、v0.1.0 の利用者には先に `restore.sh --check` を勧める（次の版に更新すれば `--yes` が自分で検査する）。
+- `failed-upgrade` の失敗は「migration が例外で止まる」だけ。イメージのビルドが落ちる更新（その場合 `install.sh` は `up` の前に止まるので、checkout は進むが動いているコンテナは前の版のまま）、migration が成功するのにデータを壊す更新、`ALTER TYPE ... ADD VALUE` のようにトランザクションの中で流せない migration は試さない（後の 2 つは更新前のスナップショットから「前の版に戻す」）。
 - `.env` をなくした場合の復元は試さない（`IDENTITY_SECRET` が変わると、以後のメールの送信者の識別子が前と繋がらない。README のとおり `.env` は自分で控える）。
 - `BACKUP_DIR` を別のディスク・別のマシンに置く運用、cron での定期実行、別の OS・アーキテクチャへの移行は試さない。
 - `curl ... | bash` の配布経路（Release のアセット、サイトの転送）は試さない。

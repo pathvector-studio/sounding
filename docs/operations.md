@@ -99,7 +99,7 @@ docker compose exec sounding-worker python -m sounding deliver --digest <id> --c
 5. **配信**：4 章。
 6. **更新・復元のすぐあと**：worker が `unhealthy` のまま・`Restarting` を繰り返すなら、`docker compose logs --tail 50 sounding-worker` で migration のエラーを見る。
    - `Can't locate revision`：DB がこの版より新しい。新しい版で動かしていた DB に古い版を入れた（ダウングレードの順番違い）か、新しい版のスナップショットを戻した。新しい版に入れ直す（`SOUNDING_REF=<新しいタグ> ./install.sh`）か、README「前の版に戻す」の順でやり直す（今の版の `restore.sh` は、知らない migration のスナップショットを触る前に断る）。
-   - migration そのものが失敗した（`sqlalchemy` のエラー）：DB は更新前の状態のまま残る（migration はまとめて 1 つのトランザクションで流すので、途中で失敗すると全部巻き戻る）。更新前のスナップショットがあれば README「前の版に戻す」で戻し、ログの行と版を添えて issue に報告する。
+   - migration そのものが失敗した（`sqlalchemy` のエラー）：DB は更新前の状態のまま残る（migration はまとめて 1 つのトランザクションで流すので、途中で失敗すると全部巻き戻る）。そのため前の版のタグで `install.sh` を流せば（`SOUNDING_REF=<前のタグ> ./install.sh`）、復元なしで前の版が同じデータで起動する（`scripts/drill-restore-upgrade.sh failed-upgrade` で確かめた。巻き戻ることは `backend/tests/test_migration.py` が毎回確かめる）。データがおかしいときは更新前のスナップショットから README「前の版に戻す」で戻す。どちらでも、ログの行と版を添えて issue に報告する。
    - `restore.sh --yes` が最後に `did not become healthy` で止まった：データは戻っている（行数は確かめ済み）。原因は上の 2 つか 1〜3 と同じ。
 7. **版**：報告するときは `docker compose exec sounding-worker cat /app/VERSION` と、該当するログの行（秘密が出ないことは確認済みだが、貼る前に自分でも見る）。
 
