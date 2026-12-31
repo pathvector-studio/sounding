@@ -7,7 +7,8 @@
 #   scripts/restore.sh --yes --no-start <snapshot>     # same, but leave worker and web stopped (rolling back to an
 #                                                      # older version: then run install.sh with SOUNDING_REF=<old tag>)
 #
-# Both modes first restore the snapshot into a throwaway database, compare the row counts with MANIFEST and check that
+# Both modes first compare db.dump with the sha256 in MANIFEST (a damaged or incomplete snapshot is refused), restore
+# the snapshot into a throwaway database, compare the row counts with MANIFEST and check that
 # this version knows the snapshot's migration revision (a snapshot taken by a newer Sounding is refused). Only then
 # does --yes touch live data: it takes a backup of the current state (scripts/backup.sh), stops sounding-web and
 # sounding-worker, drops and recreates the database, restores the dump (including the SELECT grants for the
@@ -37,6 +38,19 @@ done
 
 cd "$(dirname "$0")/.."
 { [ -f "$snap/db.dump" ] && [ -f "$snap/MANIFEST" ]; } || die "$snap is not a backup snapshot."
+
+# A damaged snapshot (a copy cut short, a bad disk) is refused before anything else, without Docker. Snapshots
+# taken before the checksum was recorded (v0.2.0 and older) go on to the throwaway restore, which catches most damage.
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | cut -d' ' -f1; }
+want_sha="$(sed -n 's/^dump_sha256=//p' "$snap/MANIFEST")"
+if [ -n "$want_sha" ]; then
+  [ "$(sha256_of "$snap/db.dump")" = "$want_sha" ] \
+    || die "db.dump does not match the checksum in MANIFEST: the snapshot is damaged or incomplete. Use another snapshot. Live data was not touched."
+  ok "db.dump matches the checksum in MANIFEST"
+else
+  printf ' - MANIFEST has no checksum (taken by an older backup.sh); the throwaway restore checks the dump\n'
+fi
+
 docker compose ps --status running --services 2>/dev/null | grep -qx sounding-db \
   || die "sounding-db is not running (docker compose up -d sounding-db first)."
 
@@ -75,7 +89,8 @@ drop_check_db() { db "dropdb -U \"\$POSTGRES_USER\" --if-exists $check_db" >/dev
 verify_snapshot() {
   db "dropdb -U \"\$POSTGRES_USER\" --if-exists $check_db && createdb -U \"\$POSTGRES_USER\" $check_db"
   trap drop_check_db EXIT
-  db "pg_restore -U \"\$POSTGRES_USER\" -d $check_db --no-owner --exit-on-error" < "$snap/db.dump"
+  db "pg_restore -U \"\$POSTGRES_USER\" -d $check_db --no-owner --exit-on-error" < "$snap/db.dump" \
+    || die "db.dump could not be restored into a throwaway database (see the pg_restore error above): the snapshot is damaged or incomplete. Use another snapshot. Live data was not touched."
   ok "db.dump restored into $check_db"
   compare_counts "$check_db"
 

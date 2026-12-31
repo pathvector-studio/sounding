@@ -17,6 +17,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 - A rejected API key (HTTP 401/403, or Gemini's 400 `API_KEY_INVALID`) is now recorded as `auth` instead of `http_401` / `http_403` / `http_400`. Developers: `python -m sounding.evalset run` stops at the first one with its own message (the key, not billing), sends nothing more, keeps the record out of `eval/runs/` instead of overwriting the committed one, and exits with 2.
 
 ### Fixed
+- Backup: `scripts/backup.sh` records the sha256 of `db.dump` in `MANIFEST`, and `scripts/restore.sh` (`--check` and `--yes`) refuses a snapshot whose dump does not match it, or cannot be restored into the throwaway database, with a message that says the snapshot is damaged and live data was not touched. Snapshots from older versions (no checksum) are still accepted and checked by the throwaway restore.
 - Delivery: the worker and a manual `deliver` / `digest --once` running at the same time no longer send the same digest to the same channel twice; the later one reports `in_progress` and sends nothing (`deliver` exits 1).
 
 ## [0.2.0] - 2026-12-31

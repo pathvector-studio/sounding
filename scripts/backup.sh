@@ -7,7 +7,8 @@
 # Each snapshot contains:
 #   db.dump        pg_dump custom format (restore with scripts/restore.sh)
 #   profile.yaml   copy of config/profile.yaml (if present)
-#   MANIFEST       creation time, Sounding version, migration revision and row counts (restore.sh compares the counts)
+#   MANIFEST       creation time, Sounding version, migration revision, sha256 of db.dump and row counts
+#                  (restore.sh compares the checksum and the counts)
 # The newest BACKUP_KEEP (default 14) snapshots are kept; older ones are deleted.
 #
 # Not included: .env (keep the secrets, e.g. WEB_DB_PASSWORD and the LLM key, somewhere
@@ -18,6 +19,8 @@ set -euo pipefail
 
 die() { printf ' ✗ %s\n' "$*" >&2; exit 1; }
 ok()  { printf ' ✓ %s\n' "$*"; }
+# sha256 of a file (Linux: sha256sum; macOS: shasum). restore.sh compares it before restoring.
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | cut -d' ' -f1; }
 
 cd "$(dirname "$0")/.."
 docker compose ps --status running --services 2>/dev/null | grep -qx sounding-db \
@@ -71,6 +74,7 @@ alembic="$(docker compose exec -T sounding-db sh -c \
   printf 'created=%s\n' "$stamp"
   printf 'version=%s\n' "$(cat VERSION 2>/dev/null || echo unknown)"
   printf 'alembic=%s\n' "${alembic:-unknown}"
+  printf 'dump_sha256=%s\n' "$(sha256_of "$tmp/db.dump")"
   printf '%s\n' "$counts"
 } > "$tmp/MANIFEST"
 

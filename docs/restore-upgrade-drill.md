@@ -31,6 +31,7 @@ scripts/drill-restore-upgrade.sh restore --keep          # 終わっても消さ
 | 1 | `seed`（`--ref`、既定は今のブランチ） | 上記 |
 | 2 | `BACKUP_DIR=<一時>/backups scripts/backup.sh`、続けて `scripts/restore.sh --check` | スナップショットができ、使い捨ての DB に戻して行数が `MANIFEST` と一致 |
 | 2b | `alembic_version` を一時的に存在しない版にしてもう 1 つスナップショットを取り（すぐ元に戻す）、それを `restore.sh --yes` に渡す | 「この版の知らない migration」で断られ、指紋が変わらず、worker と web が動いたまま（新しい版のスナップショットを戻してしまう事故の代わり） |
+| 2c | 段 2 のスナップショットの `db.dump` を半分で切ったコピー（途中で止まったコピーの代わり）を 2 つ作り、`restore.sh --yes` に渡す：`MANIFEST` そのまま（`dump_sha256` あり）と、`dump_sha256` の行を消したもの（古い `backup.sh` のスナップショットの代わり） | 前者は「`MANIFEST` の checksum と合わない」、後者は「使い捨ての DB に戻せない」で断られる。指紋が変わらず、復元前のバックアップを取らず、使い捨ての DB（`sounding_restore_check`）が残らず、worker と web が動いたまま |
 | — | `.env` を別の場所に控える（`backup.sh` は `.env` を含まない。利用者が安全な場所に控えている想定） | — |
 | 3 | インスタンスを破棄：`docker compose down -v`、イメージ、ディレクトリ | そのインスタンスのコンテナとボリュームが残っていない |
 | 4 | 空のディレクトリに `install.sh`（準備だけ）→ 控えた `.env` とスナップショットの `profile.yaml` を戻す → `install.sh`（起動） | 新しい DB は空（ダイジェスト 0 件） |
@@ -71,4 +72,5 @@ README「更新」の「前の版に戻す」をそのまま踏む。
 - `.env` をなくした場合の復元は試さない（`IDENTITY_SECRET` が変わると、以後のメールの送信者の識別子が前と繋がらない。README のとおり `.env` は自分で控える）。
 - `BACKUP_DIR` を別のディスク・別のマシンに置く運用、cron での定期実行、別の OS・アーキテクチャへの移行は試さない。
 - `curl ... | bash` の配布経路（Release のアセット、サイトの転送）は試さない。
-- CI では回さない（ビルドと分の境目の待ちで数分かかるため）。手で回して結果を PR か `STATUS.md` に書く。
+- 壊れ方は「`db.dump` が途中で切れている」だけ。checksum のない古いスナップショットで、切れずに中身だけが化けている場合は `pg_restore` か行数の比較で止まることを期待しているが、確かめていない（checksum のあるスナップショットなら 1 バイトの違いでも止まる）。
+- CI では回さない（ビルドと分の境目の待ちで数分かかるため）。CI（`installer`）は、`db.dump` が `MANIFEST` の checksum と合わないスナップショットを `restore.sh` が Docker に触る前に断ることだけを確かめる。手で回して結果を PR か `STATUS.md` に書く。

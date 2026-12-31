@@ -94,6 +94,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh scripts/drill-restore-upgrade.sh
+      # The full refusal (live data untouched, worker and web kept running) is in scripts/drill-restore-upgrade.sh
+      # restore; this checks only the checksum, which restore.sh compares before it looks for Docker.
+      - name: restore.sh refuses a snapshot whose db.dump does not match MANIFEST
+        env:
+          SNAP: ${{ runner.temp }}/snap
+        run: |
+          mkdir -p "$SNAP"
+          printf 'PGDMP not really a dump\n' > "$SNAP/db.dump"
+          printf 'created=20270101T000000Z\ndump_sha256=%s\n' "$(sha256sum < "$SNAP/db.dump" | cut -d' ' -f1)" > "$SNAP/MANIFEST"
+          # Matching checksum: accepted, then stops because no stack is running.
+          # (`! cmd` is exempt from bash -e, so each failure is tested with if.)
+          if out="$(scripts/restore.sh --check "$SNAP" 2>&1)"; then echo "$out"; exit 1; fi
+          echo "$out"
+          grep -q 'db.dump matches the checksum in MANIFEST' <<< "$out"
+          grep -q 'sounding-db is not running' <<< "$out"
+          # One byte cut off: refused by the checksum.
+          truncate -s -1 "$SNAP/db.dump"
+          if out="$(scripts/restore.sh --yes "$SNAP" 2>&1)"; then echo "$out"; exit 1; fi
+          echo "$out"
+          grep -q 'does not match the checksum in MANIFEST' <<< "$out"
+          if grep -q 'sounding-db is not running' <<< "$out"; then exit 1; fi
       - name: A prepare-only install writes the env file and the profile
         env:
           SOUNDING_DIR: ${{ runner.temp }}/sounding
