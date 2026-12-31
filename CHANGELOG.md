@@ -9,6 +9,12 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ### Added
 - Developers: `docs/eval-run.md` describes all 13 cases, explains how to re-take the baseline, and estimates the time and cost of a Gemini free-tier run. Runs without token usage now take `--budget-usd 6 --allow-high-budget` because 15 calls no longer fit under 4, which fixes the failing mock-server test. Nothing changes for users.
 
+### Changed
+- Delivery: a webhook or email that fails in a way the receiver cannot have taken it (`connect_error`, `http_429`, `http_502`–`504`) is tried once more 10 seconds later in the same run instead of waiting a day for the next digest. It still counts as one attempt.
+
+### Fixed
+- Delivery: the worker and a manual `deliver` / `digest --once` running at the same time no longer send the same digest to the same channel twice; the later one reports `in_progress` and sends nothing (`deliver` exits 1).
+
 ## [0.2.0] - 2026-12-31
 
 Second preview release. Operations and release tooling: a readiness endpoint, a daily-check guide, safer restore and a documented rollback, install / restore / upgrade drills you can run on a throwaway instance, and OpenAI-compatible servers such as Gemini's endpoint now respect the daily budget. Nothing to change in `.env`, and no database migration.

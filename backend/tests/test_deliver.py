@@ -45,6 +45,14 @@ def sf(session):
     return get_session_factory()
 
 
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch):
+    """The in-run retry of a transient error pauses; tests record the pauses instead of sleeping."""
+    pauses: list[float] = []
+    monkeypatch.setattr(deliver, "_sleep", pauses.append)
+    return pauses
+
+
 def cfg(**kw):
     base = dict(
         delivery_channels="web,email,webhook,atom", webhook_url=WEBHOOK, smtp_host="smtp.example.com", smtp_port=587,
@@ -532,6 +540,79 @@ def test_retry_limit_is_two_attempts_and_a_window(session, sf, monkeypatch):
     assert rows(session)[(old.id, "webhook")].attempts == 1
 
 
+@pytest.mark.parametrize("first", [httpx.ConnectError("refused " + WEBHOOK), 429, 502, 503, 504])
+def test_transient_error_is_tried_once_more_in_the_same_run(session, sf, monkeypatch, no_pause, caplog, first):
+    h = use_hook(monkeypatch, first, 204)
+    rep = run(sf, webhook_cfg())
+    assert rep.delivery == "webhook=sent" and h.n == 2 and no_pause == [deliver.TRANSIENT_RETRY_SECONDS]
+    r = rows(session)[(rep.digest_id, "webhook")]
+    assert (r.status, r.attempts, r.error) == ("sent", 1, None)  # both tries are one attempt
+    assert any("trying once more" in m for m in caplog.messages) and not any("ZZHOOKTOKEN" in m for m in caplog.messages)
+
+
+def test_transient_error_twice_is_one_failed_attempt_and_retried_next_run(session, sf, monkeypatch, no_pause):
+    h = use_hook(monkeypatch, 503, 503, 204)
+    s = webhook_cfg()
+    first = run(sf, s)
+    assert first.delivery == "webhook=failed(http_503)" and h.n == 2 and len(no_pause) == 1
+    assert rows(session)[(first.digest_id, "webhook")].attempts == 1
+    second = run(sf, s)
+    assert second.delivery == "webhook=sent" and h.n == 3
+
+
+@pytest.mark.parametrize("first,code", [(500, "http_500"), (404, "http_404"), (httpx.ReadTimeout("slow"), "timeout")])
+def test_errors_that_may_have_landed_or_are_permanent_are_not_retried_in_the_same_run(session, sf, monkeypatch, no_pause, first, code):
+    h = use_hook(monkeypatch, first, 204)
+    rep = run(sf, webhook_cfg())
+    assert rep.delivery == f"webhook=failed({code})" and h.n == 1 and no_pause == []
+
+
+def test_a_channel_being_sent_elsewhere_is_not_sent_again(session, sf, hook, capsys, cli_env):
+    """Another process (e.g. the worker's digest job) holds the row while it sends: this one sends nothing."""
+    d = mkdigest(session)
+    session.add(Delivery(digest_id=d.id, channel="webhook", status="failed", attempts=1, error="http_500"))
+    session.commit()
+    s = webhook_cfg()
+    holder = sf()
+    try:
+        holder.execute(select(Delivery).where(Delivery.digest_id == d.id).with_for_update())  # the other sender
+        assert deliver_digest(sf, s, d.id) == "webhook=in_progress"
+        assert jobs.retry_failed(sf, s, mkdigest(session, days_ago=-1).id) == [f"digest {d.id}: webhook=in_progress"]
+        assert main(["deliver", "--digest", str(d.id), "--force"]) == 1
+        assert "webhook=in_progress" in capsys.readouterr().out
+        assert hook.n == 0
+    finally:
+        holder.rollback()
+        holder.close()
+    r = rows(session)[(d.id, "webhook")]
+    assert (r.status, r.attempts) == ("failed", 1)  # untouched
+    assert deliver_digest(sf, s, d.id) == "webhook=sent" and hook.n == 1  # once the lock is gone it is sent
+
+
+def test_concurrent_senders_send_a_new_channel_once(session, sf, monkeypatch):
+    """Two threads deliver the same digest at once; the slow receiver keeps the first one inside the send."""
+    d = mkdigest(session)
+    s = webhook_cfg()
+    entered, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def slow_sender(*a):
+        calls.append(1)
+        entered.set()
+        release.wait(10)
+
+    monkeypatch.setitem(deliver.SENDERS, "webhook", slow_sender)
+    results: list[str] = []
+    t = threading.Thread(target=lambda: results.append(deliver_digest(sf, s, d.id)))
+    t.start()
+    assert entered.wait(10)
+    second = deliver_digest(sf, s, d.id)
+    release.set()
+    t.join(10)
+    assert second == "webhook=in_progress" and results == ["webhook=sent"] and len(calls) == 1
+    assert deliver_digest(sf, s, d.id) == "webhook=already_sent" and len(calls) == 1
+
+
 def test_channels_are_independent(session, sf, smtp, monkeypatch):
     use_hook(monkeypatch, 500)
     rep = run(sf, cfg())
@@ -752,7 +833,8 @@ def all_text_in_db(session) -> str:
 def test_secrets_never_appear_in_logs_db_errors_or_cli_output(session, sf, monkeypatch, caplog, capsys, tmp_path):
     caplog.set_level(logging.DEBUG)
     # webhook: the transport error carries the URL (as httpx's own messages can); a success is logged by httpx at INFO
-    h = use_hook(monkeypatch, httpx.ConnectError("connect to " + WEBHOOK + " failed"), 204)
+    err = httpx.ConnectError("connect to " + WEBHOOK + " failed")
+    h = use_hook(monkeypatch, err, err, 204)  # the in-run retry of connect_error fails too
     # email: the server answers with the user and the password in its error text
     srv = FakeSMTP(auth_ok=False)
     monkeypatch.setattr(deliver, "_open_smtp", lambda *a: NoTLSSMTP("127.0.0.1", srv.port, timeout=5))
@@ -764,7 +846,7 @@ def test_secrets_never_appear_in_logs_db_errors_or_cli_output(session, sf, monke
         assert "webhook=sent" in second.delivery
     finally:
         srv.close()
-    assert h.n == 2
+    assert h.n == 3
     assert main(["status"]) == 0
     out = capsys.readouterr()
     logs = caplog.text + "\n" + out.out + out.err

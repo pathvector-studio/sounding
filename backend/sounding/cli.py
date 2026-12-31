@@ -291,7 +291,7 @@ def cmd_deliver(args: argparse.Namespace) -> int:
         return 1
     summary = deliver_digest(get_session_factory(), settings, args.digest, channels=wanted, force=args.force, honor_limit=False)
     print(f"delivery: {summary}")
-    return 1 if "failed(" in summary or "digest_not_found" in summary else 0
+    return 1 if any(bad in summary for bad in ("failed(", "digest_not_found", "in_progress")) else 0
 
 
 def cmd_show_digest(args: argparse.Namespace) -> int:
