@@ -4,54 +4,87 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sounding — where the discussion stands</title>
-<meta name="description" content="A self-hosted daily digest that tells you where each IETF mailing-list thread stands, plus RSS items, filtered by your interest profile.">
+<meta name="description" content="A self-hosted daily digest that tells you where each IETF mailing-list thread stands (what is contested, agreed, still open, and what moved), plus RSS items, filtered by your interest profile.">
 <link rel="alternate" hreflang="ja" href="https://sounding.pathvector.dev/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230b5cad%27/%3E%3Cpath d=%27M4 12q6-4 12 0t12 0M4 20q6-4 12 0t12 0%27 stroke=%27white%27 stroke-width=%273%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div class="wrap">
-<header><span class="brand">Sounding</span><span class="lang"><a href="/" hreflang="ja" lang="ja">日本語</a> · English</span></header>
+<header><span class="brand">Sounding <span class="badge">v0.1.0 preview</span></span><span class="lang"><a href="/" hreflang="ja" lang="ja">日本語</a> · English</span></header>
 <main>
 <h1>Sounding — where the discussion stands</h1>
 <p class="lead">A morning digest that tells you how far the discussions you follow have got. Self-hosted, for network engineers first.</p>
+<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<p class="links"><a href="#install">Install</a> · <a href="https://github.com/pathvector-studio/sounding">GitHub</a> · <a href="https://github.com/pathvector-studio/sounding/releases/latest">Latest release</a> · <a href="https://github.com/pathvector-studio/sounding#readme">Docs (Japanese)</a></p>
 
 <h2>What Sounding is</h2>
-<p>For each IETF mailing-list thread you follow, you get:</p>
+<p>Read every message on a mailing list and you know where things stand. Nobody can. For each IETF mailing-list thread you follow, Sounding sends you just four things:</p>
 <ul>
-<li>what is in dispute</li>
-<li>how far consensus has got</li>
-<li>what is still open</li>
-<li>what moved since last time</li>
+<li><strong>Contested</strong>: what is being argued</li>
+<li><strong>Agreed</strong>: how far consensus has got</li>
+<li><strong>Open</strong>: what is still undecided</li>
+<li><strong>Moved</strong>: what changed since last time</li>
 </ul>
-<p>RSS and Atom items go into the same digest. It does not show everything, only what matches your interest profile. It runs on your own machine and uses your own LLM key.</p>
+<p>Only threads with new messages are updated, starting from their previous state. It does not show everything, only what matches your interest profile, and it records why each item was picked. RSS and Atom items get a short summary in the same digest. Every entry links to its sources.</p>
+
+<div class="example" aria-label="Example of one digest entry">
+<p class="example-label">Example (a made-up thread)</p>
+<p class="example-title">[ex-wg] draft-example-flowspec-ext — WGLC</p>
+<dl>
+<dt>Contested</dt><dd>The scope of the new action, and compatibility with existing implementations</dd>
+<dt>Agreed</dt><dd>The chairs declared consensus on the flow definition</dd>
+<dt>Open</dt><dd>How to handle spoofing (the author says the next revision will change it)</dd>
+<dt>Moved</dt><dd>The flow definition went from open to agreed</dd>
+</dl>
+</div>
+
+<h2>What it does today</h2>
+<ul>
+<li><strong>Fetching</strong>: IETF mailing lists you choose (anonymous IMAP) and RSS / Atom, on a schedule.</li>
+<li><strong>Delivery</strong>: web UI, JSON API, Atom feed, email (SMTP) and webhook (Discord / Slack). Email and webhook send each digest at most once per channel.</li>
+<li><strong>LLM</strong>: Anthropic, or an OpenAI-compatible server (OpenAI, Gemini API's OpenAI-compatible endpoint, and others). A daily spending cap (<code>LLM_DAILY_BUDGET_USD</code>) stops it.</li>
+<li><strong>Operations</strong>: one-command install and update, backup and restore, a <code>/readyz</code> health check, and failed deliveries logged at <code>WARNING</code>.</li>
+<li><strong>Access</strong>: this machine only (default), LAN with a password, Tailscale, or Cloudflare Tunnel + Access.</li>
+</ul>
+
+<h2>How summary quality is checked</h2>
+<p>An evaluation set of 8 synthetic threads, each with its expected "where it stands", checks that summaries do not claim agreement that isn't there. The scorer uses no LLM and runs in the tests, so a prompt change that makes things worse shows up.</p>
+<p>The first run with a real model (Gemini API free tier, through its OpenAI-compatible endpoint) passed 7 of the 8 cases, and that result is recorded as the baseline for later runs. The remaining case comes from how the scorer matches issues, which is still being decided. These are results on synthetic cases; they do not promise accuracy on real mailing lists.</p>
+
+<h2 id="install">Install</h2>
+<p>Docker Compose is required.</p>
+<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<p>It fetches the latest release, creates <code>.env</code> with generated secrets and starts the stack. It only asks for a fetch contact and, optionally, an LLM provider and key. Running it again updates and leaves <code>.env</code> alone.</p>
+<p>This address redirects to the <code>install.sh</code> attached to the latest release. You can read it first: <a href="https://github.com/pathvector-studio/sounding/releases/latest">latest release</a>, or <a href="https://github.com/pathvector-studio/sounding/blob/main/install.sh"><code>install.sh</code></a> in the repository. Setup and usage are in the <a href="https://github.com/pathvector-studio/sounding#readme">README</a> (Japanese, with an English summary).</p>
+
+<h2>What is sent where</h2>
+<ul>
+<li>Output is summaries and source links only. Message and article bodies are never redistributed, and fetched bodies are deleted after the retention period (<code>CONTENT_RETENTION_DAYS</code>).</li>
+<li>The LLM is bring-your-own key. The default is <code>none</code>: nothing is sent to an LLM until you add a key.</li>
+<li>Once you choose a provider, subjects, preprocessed message bodies and sender display names are sent to it. Email addresses are masked first. Sender addresses are never stored.</li>
+<li>Only the worker receives the key, and it never appears in logs or the database.</li>
+<li>On the Gemini API free tier, Google uses what you send to improve its products. Sounding's own development uses the free tier only for the synthetic evaluation cases.</li>
+<li>This site is static pages with no cookies and no scripts (served by Cloudflare).</li>
+</ul>
+
+<h2>Status</h2>
+<p>v0.1.0 is a preview. While on 0.x, a release may include breaking changes; the steps are always in the <a href="https://github.com/pathvector-studio/sounding/blob/main/CHANGELOG.md">CHANGELOG</a>. Sources today are IETF mailing lists and RSS / Atom only.</p>
+<p>On main since v0.1.0, planned for the next release: wider OpenAI-compatible support (Gemini's endpoint, and servers that report no token usage still stop at the cap), <code>/readyz</code> and an operations guide, a release preflight that runs the machine-checkable release checks in one command, end-to-end checks of install, restore and update, and the evaluation set above.</p>
+<p>Built by one developer. There is no hosted version. Questions and bugs go to <a href="https://github.com/pathvector-studio/sounding/issues">GitHub Issues</a> (English or Japanese); report vulnerabilities privately as described in <a href="https://github.com/pathvector-studio/sounding/blob/main/SECURITY.md">SECURITY.md</a>.</p>
 
 <h2>Where the name comes from</h2>
 <p>A sounding is a measurement of water depth, taken to find out where you are (taking soundings). To sound out is also to probe opinions and see how far agreement goes. Sounding measures where a discussion stands in a sea of primary sources, and feels out the temperature of consensus in the IETF sense. One word covers both.</p>
 
-<h2>Install</h2>
-<p>Docker Compose is required.</p>
-<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
-<p>This address redirects to the <code>install.sh</code> attached to the latest release. You can read it first: <a href="https://github.com/pathvector-studio/sounding/releases/latest">latest release</a>, or <a href="https://github.com/pathvector-studio/sounding/blob/main/install.sh"><code>install.sh</code></a> in the repository.</p>
-
-<h2>What is sent where</h2>
-<ul>
-<li>Output is summaries and source links only. Message and article bodies are never redistributed, and fetched bodies are deleted after the retention period.</li>
-<li>The LLM is bring-your-own key (Anthropic or OpenAI-compatible). The default is <code>none</code>: nothing leaves your machine until you add a key.</li>
-<li>Email addresses are masked before anything is sent to an LLM.</li>
-<li>You choose how to open it: this machine only, LAN with a password, Tailscale, or Cloudflare Tunnel + Access.</li>
-</ul>
-
-<h2>Status</h2>
-<p>Preview (v0.1.0). Sources today are IETF mailing lists and RSS / Atom.</p>
-
 <h2>Links</h2>
 <ul>
 <li><a href="https://github.com/pathvector-studio/sounding">GitHub: pathvector-studio/sounding</a></li>
+<li><a href="https://github.com/pathvector-studio/sounding/releases">Releases</a> · <a href="https://github.com/pathvector-studio/sounding/blob/main/CHANGELOG.md">CHANGELOG</a></li>
+<li><a href="https://pathvector.dev/">PathVector Studio</a></li>
 <li>License: MIT</li>
 </ul>
 </main>
-<footer>Sounding is open source from <a href="https://github.com/pathvector-studio">pathvector-studio</a>.</footer>
+<footer>Sounding is open source from <a href="https://pathvector.dev/">PathVector Studio</a> (<a href="https://github.com/pathvector-studio">GitHub</a>).</footer>
 </div>
 </body>
 </html>

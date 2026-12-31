@@ -6,6 +6,9 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ## [Unreleased]
 
+### Changed
+- Introduction site (https://sounding.pathvector.dev, Japanese and English): an example of a "where it stands" entry, what Sounding does today (delivery channels, OpenAI-compatible servers including Gemini, operations), how summary quality is checked on synthetic cases, what has landed since v0.1.0, a fuller "what is sent where", and links to releases, the CHANGELOG, SECURITY.md and PathVector Studio.
+
 ### Added
 - Draft spec for an evaluation set and prompt regression tests for "where it stands" (`specs/eval-set.md`); nothing changes in how Sounding runs yet.
 - Developers: an evaluation set for "where it stands" (8 synthetic threads with their expected state) and a scorer that needs no LLM, run in the tests; a prompt change now fails the tests until `STATE_PROMPT_VERSION` is bumped. `python -m sounding.evalset` (`check`, `rescore`, `compare`, and a manual `run` that sends nothing while `LLM_PROVIDER=none`). Nothing changes for users.
