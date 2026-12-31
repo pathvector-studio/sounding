@@ -319,6 +319,18 @@ def webhook_payload(url: str, message: str) -> dict[str, Any]:
     return {"content": message, "text": message}
 
 
+def _caused_by_tls(exc: BaseException) -> bool:
+    """True when an ``ssl.SSLError`` (certificate verification, hostname mismatch, handshake) is in the chain."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, ssl.SSLError):
+            return True
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
 def send_webhook(settings: Settings, body: dict[str, Any], language: str, digest_id: int) -> None:
     url = settings.webhook_url.get_secret_value().strip()
     payload = webhook_payload(url, build_webhook_message(settings, body, language, digest_id))
@@ -329,8 +341,11 @@ def send_webhook(settings: Settings, body: dict[str, Any], language: str, digest
             resp = client.post(url, json=payload)
     except httpx.TimeoutException:
         raise DeliveryError("timeout") from None
-    except httpx.ConnectError:
-        raise DeliveryError("connect_error") from None
+    except httpx.ConnectError as exc:
+        # A certificate the receiver presents but this machine does not trust (or for another host) fails the TLS
+        # handshake; httpx reports it as a ConnectError. It is told apart so that it is not retried in the same run
+        # (a second try 10 s later cannot fix a certificate) and so that `status` points at the certificate.
+        raise DeliveryError("tls_error" if _caused_by_tls(exc) else "connect_error") from None
     except (httpx.InvalidURL, httpx.UnsupportedProtocol):
         raise DeliveryError("invalid_url") from None
     except Exception:  # noqa: BLE001 - the message of an httpx error may contain the URL
