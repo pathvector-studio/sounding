@@ -6,6 +6,9 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ## [Unreleased]
 
+### Added
+- Developers: `docs/eval-run.md` describes all 13 cases, explains how to re-take the baseline, and estimates the time and cost of a Gemini free-tier run. Runs without token usage now take `--budget-usd 6 --allow-high-budget` because 15 calls no longer fit under 4, which fixes the failing mock-server test. Nothing changes for users.
+
 ## [0.2.0] - 2026-12-31
 
 Second preview release. Operations and release tooling: a readiness endpoint, a daily-check guide, safer restore and a documented rollback, install / restore / upgrade drills you can run on a throwaway instance, and OpenAI-compatible servers such as Gemini's endpoint now respect the daily budget. Nothing to change in `.env`, and no database migration.
