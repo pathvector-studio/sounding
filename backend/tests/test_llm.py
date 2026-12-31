@@ -343,6 +343,40 @@ def test_http_errors_map_to_fixed_codes(sf, kind, status, code):
     assert (row.status, row.error) == ("failed", code)
 
 
+BILLING_REPLIES = [
+    # Gemini's OpenAI-compatible endpoint, prepaid tier with no balance left (2026-12-31): a list body
+    (402, [{"error": {"code": 402, "message": "Your prepayment credits are depleted. " + KEY, "status": "PAYMENT_REQUIRED"}}]),
+    (402, None),  # 402 alone is enough
+    (429, {"error": {"code": "insufficient_quota", "type": "insufficient_quota", "message": "You exceeded your current quota"}}),
+    (400, {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the API"}}),
+    (403, {"error": {"code": 403, "message": "Billing is not enabled for this project", "status": "PERMISSION_DENIED"}}),
+]
+
+
+@pytest.mark.parametrize("status,body", BILLING_REPLIES)
+@pytest.mark.parametrize("kind", ["anthropic", "openai"])
+def test_billing_refusals_map_to_billing(sf, kind, status, body):
+    def handler(request):
+        return httpx2.Response(status, json=body) if body is not None else httpx2.Response(status)
+
+    with pytest.raises(LLMError) as ei:
+        client(_provider(kind, handler), sf).complete(**CALL)
+    assert ei.value.code == "billing" and ei.value.__cause__ is None
+    (row,) = rows(sf)
+    assert (row.status, row.error) == ("failed", "billing")
+
+
+@pytest.mark.parametrize("status,body,code", [
+    (429, {"error": {"code": "rate_limit_exceeded", "type": "requests", "message": "Rate limit reached"}}, "rate_limited"),
+    (500, {"error": {"message": "billing service unavailable", "type": "server_error"}}, "http_500"),  # 5xx is never billing
+    (400, {"error": {"message": "messages: field required", "type": "invalid_request_error"}}, "http_400"),
+])
+def test_ordinary_errors_are_not_billing(sf, status, body, code):
+    with pytest.raises(LLMError) as ei:
+        client(_provider("openai", lambda req: httpx2.Response(status, json=body)), sf).complete(**CALL)
+    assert ei.value.code == code
+
+
 @pytest.mark.parametrize("kind", ["anthropic", "openai"])
 def test_connection_error(sf, kind):
     def handler(request):

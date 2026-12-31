@@ -7,6 +7,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ## [Unreleased]
 
 ### Changed
+- A provider refusing an LLM call for billing (HTTP 402, no credit, quota or prepaid balance used up) is now recorded as `billing` instead of `http_402` / `rate_limited`. Developers: `python -m sounding.evalset run` stops at the first such refusal, says that the model did not run because of the key's billing tier or balance (not the cases), keeps the record out of `eval/runs/` and exits with 2.
 - Introduction site (https://sounding.pathvector.dev, Japanese and English): an example of a "where it stands" entry, what Sounding does today (delivery channels, OpenAI-compatible servers including Gemini, operations), how summary quality is checked on synthetic cases, what has landed since v0.1.0, a fuller "what is sent where", and links to releases, the CHANGELOG, SECURITY.md and PathVector Studio.
 
 ### Added
