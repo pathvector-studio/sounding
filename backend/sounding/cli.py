@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sounding.config import Settings
-from sounding.models import Conversation, Event, Item, JobRun, Source
+from sounding.models import Conversation, Document, Event, Item, JobRun, Source
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 RECENT_JOB_RUNS = 10
@@ -77,6 +77,7 @@ def format_status(session: Session, settings: Settings | None = None) -> str:
             f"  {s.kind} {s.key}: items={items.get(s.id, 0)} conversations={conversations.get(s.id, 0)} "
             f"events={events.get(s.id, 0)}{'' if s.enabled else ' (disabled)'}"
         )
+    lines.append(f"documents (Datatracker): {session.scalar(select(func.count()).select_from(Document)) or 0}")
     lines.append(format_llm_status(session, settings))
     last = session.scalar(select(JobRun).where(JobRun.job == "summarize").order_by(JobRun.started_at.desc(), JobRun.id.desc()).limit(1))
     if last is None:

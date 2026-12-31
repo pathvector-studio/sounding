@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     ietf_imap_host: str = "imap.ietf.org"
     ietf_rsync_base: str = "rsync.ietf.org::mailman-archive"
     ietf_datatracker_base: str = "https://datatracker.ietf.org"
+    ietf_datatracker: str = "on"  # on | off: follow the profile's WGs / drafts on the Datatracker too
+    datatracker_max_pages: int = 5  # per source and fetch
+    datatracker_max_docs_per_source: int = 200
     ietf_backfill_days: int = 30
     ietf_max_messages_per_run: int = 500
     ietf_ancestor_max_depth: int = 50
@@ -88,6 +91,11 @@ class Settings(BaseSettings):
     def enabled_channels(self) -> frozenset[str]:
         """``delivery_channels`` parsed: lower-cased, trimmed, empty entries dropped."""
         return frozenset(c.strip().lower() for c in self.delivery_channels.split(",") if c.strip())
+
+    @property
+    def datatracker_enabled(self) -> bool:
+        """``IETF_DATATRACKER`` is anything but off / false / no / 0 (default on)."""
+        return self.ietf_datatracker.strip().lower() not in ("off", "false", "no", "0")
 
     @property
     def web_db_password_is_set(self) -> bool:

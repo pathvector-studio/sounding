@@ -13,13 +13,11 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-import os
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from time import struct_time
 from typing import Any, ClassVar
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 import feedparser
 import httpx
@@ -27,45 +25,14 @@ import httpx
 from sounding.config import Settings
 from sounding.identity import display_name_for
 from sounding.models import Source
+from sounding.sources import http
 from sounding.sources.base import FetchResult, Item, SourceError
+from sounding.sources.http import MAX_BODY_BYTES, MAX_REDIRECTS, REPO_URL, app_version, user_agent  # noqa: F401 - re-exported
 from sounding.text import html_to_text
 
 log = logging.getLogger(__name__)
 
-MAX_REDIRECTS = 5
-MAX_BODY_BYTES = 5 * 1024 * 1024
-REPO_URL = "https://github.com/pathvector-studio/sounding"
-_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
-
-
-def app_version() -> str:
-    """``SOUNDING_VERSION`` if set, else the ``VERSION`` file next to the package or at the repo
-    root (the Docker image copies only ``backend/``, so there it is "dev" unless the file or the
-    variable is provided), else "dev"."""
-    env = os.environ.get("SOUNDING_VERSION", "").strip()
-    if env:
-        return env
-    here = Path(__file__).resolve()
-    for base in (here.parents[2], here.parents[3]):  # <app>/VERSION, <repo>/VERSION
-        try:
-            text = (base / "VERSION").read_text(encoding="utf-8").strip()
-        except (OSError, IndexError, UnicodeDecodeError):
-            continue
-        if text and len(text) <= 40 and text.isprintable():
-            return text
-    return "dev"
-
-
-def user_agent(settings: Settings) -> str:
-    contact = settings.fetch_contact.get_secret_value().strip() if settings.fetch_contact_is_set else ""
-    parts = f"+{REPO_URL}; {contact}" if contact else f"+{REPO_URL}"
-    return f"Sounding/{app_version()} ({parts})"
-
-
-def _check_url(url: str) -> None:
-    parts = urlsplit(url)
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
-        raise SourceError("unsupported_url")
+ACCEPT = "application/atom+xml, application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5"
 
 
 def _to_datetime(value: struct_time | None) -> datetime | None:
@@ -119,55 +86,14 @@ class RssAdapter:
     ):
         self._settings = settings
         self._clock = clock
-        self._client = httpx.Client(
-            transport=transport,
-            timeout=float(settings.external_timeout_seconds),
-            follow_redirects=False,
-            headers={
-                "User-Agent": user_agent(settings),
-                "Accept": "application/atom+xml, application/rss+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5",
-            },
-        )
+        self._client = http.make_client(settings, accept=ACCEPT, transport=transport)
 
     def close(self) -> None:
         self._client.close()
 
     def _get(self, url: str, headers: dict[str, str]) -> tuple[httpx.Response, bytes]:
         """GET following up to MAX_REDIRECTS redirects; returns (response, body)."""
-        for hop in range(MAX_REDIRECTS + 1):
-            _check_url(url)
-            try:
-                with self._client.stream("GET", url, headers=headers) as resp:
-                    if resp.status_code in _REDIRECT_STATUSES:
-                        location = resp.headers.get("location")
-                        if not location:
-                            raise SourceError(f"http_{resp.status_code}")
-                        if hop == MAX_REDIRECTS:
-                            raise SourceError("too_many_redirects")
-                        url = urljoin(url, location)
-                        continue
-                    if resp.status_code == 304:
-                        return resp, b""
-                    if not 200 <= resp.status_code < 300:
-                        raise SourceError(f"http_{resp.status_code}")
-                    declared = resp.headers.get("content-length", "")
-                    if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-                        raise SourceError("response_too_large")
-                    buf = bytearray()
-                    for chunk in resp.iter_bytes():
-                        buf.extend(chunk)
-                        if len(buf) > MAX_BODY_BYTES:
-                            raise SourceError("response_too_large")
-                    return resp, bytes(buf)
-            except SourceError:
-                raise
-            except httpx.TimeoutException:
-                raise SourceError("timeout") from None
-            except httpx.InvalidURL:
-                raise SourceError("unsupported_url") from None
-            except httpx.HTTPError:
-                raise SourceError("connection_error") from None
-        raise SourceError("too_many_redirects")  # unreachable; keeps the type checker calm
+        return http.get(self._client, url, headers, max_bytes=MAX_BODY_BYTES)  # module global: tests lower it
 
     def fetch(self, source: Source, cursor: dict[str, Any] | None) -> FetchResult:
         fetched_at = self._clock()

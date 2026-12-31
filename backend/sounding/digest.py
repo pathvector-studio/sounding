@@ -14,7 +14,7 @@ scheduled time therefore rebuilds the previous digest.
      "health": [{"kind", "detail"}],
      "conversations": [{"id", "list", "subject", "state": {"version", "status_line", "changed_since_last"} | null,
                         "new_messages", "participants": [name], "score", "web_url", "latest_url"}],
-     "events": [{"kind", "label", "ref", "title", "occurred_at", "url", "list"}],
+     "events": [{"kind", "label", "ref", "title", "occurred_at", "url", "list", "mail_url"?}],
      "items": [{"id", "title", "url", "feed", "summary" | null}],
      "counts": {...}}
 """
@@ -22,6 +22,7 @@ scheduled time therefore rebuilds the previous digest.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -32,7 +33,7 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from sounding.classify import EVENT_KINDS
+from sounding.classify import ALL_EVENT_KINDS
 from sounding.config import Settings
 from sounding.llm import LLMClient
 from sounding.models import (
@@ -53,13 +54,15 @@ EVENT_LABELS = {
     "en": {
         "ietf.id_action": "New draft or revision", "ietf.wg_adoption_call": "WG adoption call",
         "ietf.last_call": "Last Call", "ietf.publication": "Published / approved", "ietf.other_notice": "Other notice",
+        "ietf.state_change": "Procedural state change",
     },
     "ja": {
         "ietf.id_action": "I-D の公開・更新", "ietf.wg_adoption_call": "WG 採択の呼びかけ",
         "ietf.last_call": "Last Call", "ietf.publication": "公開・承認", "ietf.other_notice": "その他のお知らせ",
+        "ietf.state_change": "手続きの状態の変化",
     },
 }
-assert set(EVENT_LABELS["en"]) == set(EVENT_KINDS)
+assert set(EVENT_LABELS["en"]) == set(EVENT_LABELS["ja"]) == set(ALL_EVENT_KINDS)
 
 SessionFactory = Callable[[], Session]
 
@@ -184,30 +187,77 @@ def _conversations(
     return out
 
 
+_REV_SUFFIX_RE = re.compile(r"-\d{2}$")
+FOLD_WINDOW = timedelta(days=1)
+
+
+def _base_name(ref: str | None) -> str | None:
+    return _REV_SUFFIX_RE.sub("", ref.lower()) if ref else None
+
+
+def _dt_title(ev: Event) -> str:
+    """``draft-example-foo: WG Document -> In WG Last Call`` (revisions: ``-03 -> -04``)."""
+    data = ev.data or {}
+    name = str(data.get("name") or _base_name(ev.ref) or "")
+    before, after = data.get("from") or {}, data.get("to") or {}
+    if data.get("state_type") == "rev":
+        return f"{name}: -{before.get('name')} → -{after.get('name')}" if before.get("name") else f"{name}: -{after.get('name')}"
+    a = after.get("name") or after.get("slug") or "?"
+    b = before.get("name") or before.get("slug")
+    return f"{name}: {b} → {a}" if b else f"{name}: {a}"
+
+
 def _events(session: Session, profile: Profile, language: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
-    """Events in the period whose list is a working group of the profile, or whose draft ref starts with a tracked draft."""
+    """Events in the period that are tracked: from a working group's list, about a WG's document (Datatracker
+    ``data.group``), or whose draft ref starts with a tracked draft.
+
+    A mail notice and a Datatracker event about the same document (name without revision), of the same kind
+    and less than a day apart, are folded into one row that shows the Datatracker one and keeps the mail
+    archive link as ``mail_url`` (spec ext-datatracker, decision 4 (a))."""
     wg = set(profile.ietf.working_groups)
     prefixes = tuple(p.strip().lower() for p in profile.ietf.drafts if p.strip())
     labels = EVENT_LABELS[_lang(language)]
-    out = []
     rows = session.execute(
-        select(Event, Item, Source.key)
+        select(Event, Item, Source.key, Source.kind)
         .join(Source, Source.id == Event.source_id)
         .outerjoin(Item, Item.id == Event.item_id)
         .where(Event.occurred_at >= start, Event.occurred_at < end)
         .order_by(Event.occurred_at, Event.id)
     ).all()
-    for ev, item, list_key in rows:
-        if item is None:
+    mail: list[tuple[Event, dict[str, Any]]] = []
+    tracker: list[tuple[Event, dict[str, Any]]] = []
+    for ev, item, source_key, source_kind in rows:
+        data = ev.data or {}
+        from_tracker = item is None and data.get("origin") == "datatracker"
+        if item is None and not from_tracker:
             continue
-        tracked = list_key in wg or bool(prefixes and ev.ref and ev.ref.lower().startswith(prefixes))
+        tracked = (
+            (source_kind != "datatracker" and source_key in wg)
+            or (from_tracker and data.get("group") in wg)
+            or bool(prefixes and ev.ref and ev.ref.lower().startswith(prefixes))
+        )
         if not tracked:
             continue
-        out.append({
-            "kind": ev.kind, "label": labels.get(ev.kind, ev.kind), "ref": ev.ref, "title": mask_addresses(item.title),
-            "occurred_at": ev.occurred_at.astimezone(UTC).isoformat(timespec="minutes"), "url": item.url, "list": list_key,
-        })
-    return out
+        row = {
+            "kind": ev.kind, "label": labels.get(ev.kind, ev.kind), "ref": ev.ref,
+            "title": mask_addresses(_dt_title(ev) if from_tracker else item.title),
+            "occurred_at": ev.occurred_at.astimezone(UTC).isoformat(timespec="minutes"),
+            "url": data.get("url") if from_tracker else item.url,
+            "list": "datatracker" if from_tracker else source_key,
+        }
+        (tracker if from_tracker else mail).append((ev, row))
+    folded: set[int] = set()
+    for dev, drow in tracker:
+        name = _base_name(dev.ref)
+        for mev, mrow in mail:
+            if mev.id in folded or mev.kind != dev.kind or _base_name(mev.ref) != name:
+                continue
+            if abs(mev.occurred_at - dev.occurred_at) <= FOLD_WINDOW:
+                folded.add(mev.id)
+                drow.setdefault("mail_url", mrow["url"])
+    merged = [(ev, row) for ev, row in mail if ev.id not in folded] + tracker
+    merged.sort(key=lambda p: (p[0].occurred_at, p[0].id))
+    return [row for _ev, row in merged]
 
 
 def _items(session: Session, ids: list[int], language: str) -> list[dict[str, Any]]:
@@ -296,7 +346,7 @@ _TEXT = {
         "title": "Sounding digest", "health": "Health", "conversations": "Active conversations",
         "events": "Procedural updates", "items": "Related articles", "quiet": "No activity in this period (the digest ran normally).",
         "new": "{n} new messages", "new1": "1 new message", "changed": "Changed since last", "no_state": "(no summary yet)", "latest": "Latest message",
-        "web": "Details", "participants": "Participants",
+        "web": "Details", "participants": "Participants", "mail": "Mail notice",
         "job_failed": "Job failed: {d}", "budget_skipped": "{d} conversation(s) not summarized: daily LLM budget exceeded",
         "llm_disabled": "LLM is disabled (LLM_PROVIDER=none): no summaries were made",
     },
@@ -304,7 +354,7 @@ _TEXT = {
         "title": "Sounding ダイジェスト", "health": "健康状態", "conversations": "動きがあった会話",
         "events": "手続きの更新", "items": "関連記事", "quiet": "この期間は動きがありませんでした（ダイジェストは正常に動いています）。",
         "new": "新着 {n} 件", "changed": "前回から", "no_state": "（まだ要約なし）", "latest": "最新のメッセージ",
-        "web": "詳細", "participants": "参加者",
+        "web": "詳細", "participants": "参加者", "mail": "通知メール",
         "job_failed": "ジョブが失敗: {d}", "budget_skipped": "{d} 件の会話を要約していません（LLM の日次予算超過）",
         "llm_disabled": "LLM が無効です（LLM_PROVIDER=none）。要約は作られていません",
     },
@@ -350,6 +400,8 @@ def render_digest_text(body: dict[str, Any], language: str) -> str:
             lines.append(f"- {labels.get(e['kind'], e['kind'])}{ref}: {e['title']} ({_when(e['occurred_at'])})")
             if e.get("url"):
                 lines.append(f"  {e['url']}")
+            if e.get("mail_url"):
+                lines.append(f"  {t['mail']}: {e['mail_url']}")
     if body.get("items"):
         lines += ["", f"[{t['items']}]"]
         for i in body["items"]:

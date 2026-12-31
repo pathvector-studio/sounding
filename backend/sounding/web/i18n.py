@@ -14,7 +14,7 @@ LABELS: dict[str, dict[str, Any]] = {
         "no_digest": "No digest yet. The worker builds one on the schedule in your profile; run "
                      "`python -m sounding digest --once` to make the first one now.",
         "digest": "Digest", "period": "Period", "language": "Language", "created": "Created", "all_digests": "All digests",
-        "health": "Health", "conversations": "Active conversations", "events": "Procedural updates", "articles": "Related articles",
+        "health": "Health", "conversations": "Active conversations", "events": "Procedural updates", "articles": "Related articles", "mail_notice": "mail notice",
         "quiet": "No activity in this period (the digest ran normally).",
         "new_messages": "{n} new", "changed": "Changed since last", "no_state": "(no summary yet)",
         "participants": "Participants", "details": "Details", "latest_message": "Latest message", "open_source": "Open",
@@ -47,7 +47,7 @@ LABELS: dict[str, dict[str, Any]] = {
         "no_digest": "まだダイジェストがありません。worker がプロファイルのスケジュールで作ります。"
                      "今すぐ作るには `python -m sounding digest --once` を実行してください。",
         "digest": "ダイジェスト", "period": "期間", "language": "言語", "created": "作成", "all_digests": "ダイジェスト一覧",
-        "health": "健康状態", "conversations": "動きがあった会話", "events": "手続きの更新", "articles": "関連記事",
+        "health": "健康状態", "conversations": "動きがあった会話", "events": "手続きの更新", "articles": "関連記事", "mail_notice": "通知メール",
         "quiet": "この期間は動きがありませんでした（ダイジェストは正常に動いています）。",
         "new_messages": "新着 {n} 件", "changed": "前回から", "no_state": "（まだ要約なし）",
         "participants": "参加者", "details": "詳細", "latest_message": "最新のメッセージ", "open_source": "開く",
