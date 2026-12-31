@@ -93,7 +93,8 @@ def test_no_usage_replies_stop_the_run_at_the_budget_and_the_report_says_so(eval
 
     with MockLLMServer(CASES, usage=False) as server, caplog.at_level("WARNING"):
         eval_env(server)
-        assert ev.main(["run", "--out", str(out), "--budget-usd", "2"]) == 1
+        assert ev.main(["run", "--out", str(out), "--budget-usd", "2"]) == 2  # partial: not a measurement
+    assert "STOPPED at --budget-usd" in capsys.readouterr().err
     assert any("no usage" in r.getMessage() for r in caplog.records)
     assert "mock-not-a-key" not in caplog.text
 
@@ -127,6 +128,96 @@ def test_no_usage_run_completes_with_the_documented_budget(eval_env, tmp_path):
     assert len(server.requests) == STEPS
     record = json.loads(out.read_text(encoding="utf-8"))
     assert record["totals"]["failed_cases"] == 0 and Decimal(record["cost_usd"]) < Decimal("6")
+
+
+GEMINI_402 = (402, [{"error": {"code": 402, "message": "Your prepayment credits are depleted.", "status": "PAYMENT_REQUIRED"}}])
+
+
+def test_a_billing_refusal_stops_the_run_at_once_and_says_why(eval_env, tmp_path, capsys, monkeypatch):
+    """2026-12-31: every request of a Gemini run got HTTP 402 (prepaid credits used up) and each case was
+    recorded as an ordinary failure. Now the first 402 stops the run, nothing else is sent, the record
+    stays out of eval/runs/ and the exit status is 2 (no measurement), with the reason spelled out."""
+    monkeypatch.setattr(ev.tempfile, "gettempdir", lambda: str(tmp_path))
+    before = sorted(ev.RUNS_DIR.rglob("*.json"))
+    with MockLLMServer(CASES, usage=True, fail=GEMINI_402) as server:
+        eval_env(server)
+        assert ev.main(["run"]) == 2
+    assert len(server.requests) == 1  # 402 is not retried, and no further case is tried
+    assert sorted(ev.RUNS_DIR.rglob("*.json")) == before
+
+    err = capsys.readouterr().err
+    assert "STOPPED" in err and "billing" in err and "free-tier project" in err
+    assert f"{len(CASES)} of {len(CASES)} case(s)" in err
+    assert "prepayment credits are depleted" not in err  # the provider's message is matched, never printed
+    (path,) = tmp_path.glob("sounding-eval-billing-*.json")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["cost_usd"] == "0"
+    assert record["cases"][0]["not_run"] == "failed:billing"
+    assert {c["not_run"] for c in record["cases"][1:]} == {"billing"}
+    assert ev.validate_record(record, {c.id: c for c in CASES}) == []
+
+
+def test_a_billing_refusal_mid_run_keeps_what_ran(eval_env, tmp_path, capsys):
+    out = tmp_path / "partial.json"
+    first = CASES[0]
+    with MockLLMServer(CASES, usage=True, fail=GEMINI_402, fail_after=len(first.steps)) as server:
+        eval_env(server)
+        assert ev.main(["run", "--out", str(out)]) == 2
+    assert len(server.requests) == len(first.steps) + 1
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["cases"][0]["passed"] and record["cases"][1]["not_run"] == "failed:billing"
+    assert Decimal(record["cost_usd"]) > 0
+    assert f"case {CASES[1].id}" in capsys.readouterr().err
+
+
+# The shapes a rejected key comes back in. Gemini answers a bad key with 400 INVALID_ARGUMENT and the
+# reason API_KEY_INVALID (not 401); OpenAI with 401 invalid_api_key; a key without access with 403.
+GEMINI_BAD_KEY = (400, [{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.",
+                                   "status": "INVALID_ARGUMENT",
+                                   "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                                "reason": "API_KEY_INVALID", "domain": "googleapis.com"}]}}])
+OPENAI_401 = (401, {"error": {"message": "Incorrect API key provided.", "type": "invalid_request_error",
+                              "code": "invalid_api_key"}})
+DENIED_403 = (403, [{"error": {"code": 403, "message": "Permission denied.", "status": "PERMISSION_DENIED"}}])
+
+
+@pytest.mark.parametrize("fail", [GEMINI_BAD_KEY, OPENAI_401, DENIED_403], ids=["gemini-400", "openai-401", "403"])
+def test_a_rejected_key_stops_the_run_at_once_and_says_why(eval_env, tmp_path, capsys, monkeypatch, fail):
+    """Right after swapping the key in eval.env, a mistyped or revoked key must not be sent 13 times, be
+    recorded as 13 ordinary case failures over the committed record, or be confused with billing."""
+    monkeypatch.setattr(ev.tempfile, "gettempdir", lambda: str(tmp_path))
+    before = {p: p.read_bytes() for p in ev.RUNS_DIR.rglob("*.json")}
+    with MockLLMServer(CASES, usage=True, fail=fail) as server:
+        eval_env(server)
+        assert ev.main(["run"]) == 2
+    assert len(server.requests) == 1  # not retried, and no further case is tried
+    assert {p: p.read_bytes() for p in ev.RUNS_DIR.rglob("*.json")} == before
+
+    err = capsys.readouterr().err
+    assert "STOPPED" in err and "rejected the API key" in err and "LLM_API_KEY" in err
+    assert "refused the request for billing" not in err and "free-tier project" not in err
+    assert f"{len(CASES)} of {len(CASES)} case(s)" in err
+    assert "not valid" not in err and "Incorrect API key" not in err  # matched, never printed
+    (path,) = tmp_path.glob("sounding-eval-auth-*.json")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["cost_usd"] == "0"
+    assert record["cases"][0]["not_run"] == "failed:auth"
+    assert {c["not_run"] for c in record["cases"][1:]} == {"auth"}
+    assert ev.validate_record(record, {c.id: c for c in CASES}) == []
+
+
+def test_an_ordinary_400_is_not_taken_for_a_bad_key(eval_env, tmp_path, capsys):
+    """A field the compatible layer does not accept (docs/eval-run.md) stays http_400 and does not stop the run."""
+    out = tmp_path / "run.json"
+    bad_field = (400, [{"error": {"code": 400, "message": "Invalid JSON payload received. Unknown name \"x\".",
+                                  "status": "INVALID_ARGUMENT"}}])
+    with MockLLMServer(CASES, usage=True, fail=bad_field) as server:
+        eval_env(server)
+        assert ev.main(["run", "--out", str(out)]) == 1
+    assert len(server.requests) == len(CASES)  # each case tries its first step
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert {c["not_run"] for c in record["cases"]} == {"failed:http_400"}
+    assert "STOPPED" not in capsys.readouterr().err
 
 
 def test_mock_server_refuses_requests_past_the_cases():

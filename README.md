@@ -44,7 +44,7 @@
 
 ## 開発状況
 
-**プレビュー版（v0.x）**。MVP の段 4（インストール・公開モード・バックアップ・紹介サイト）まで実装済みで、最初のリリースは v0.1.0 です。0.x のあいだは、壊す変更が MINOR の版で入ることがあります（その場合は [CHANGELOG.md](CHANGELOG.md) の Upgrade notes に手順を書きます）。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。紹介サイトは https://sounding.pathvector.dev です。
+**プレビュー版（v0.x）**。MVP の段 4（インストール・公開モード・バックアップ・紹介サイト）まで実装済みで、最新のリリースは v0.2.0 です。0.x のあいだは、壊す変更が MINOR の版で入ることがあります（その場合は [CHANGELOG.md](CHANGELOG.md) の Upgrade notes に手順を書きます）。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。紹介サイトは https://sounding.pathvector.dev です。
 
 | ドキュメント | 内容 |
 |---|---|
@@ -114,7 +114,7 @@ LLM が `none` のままだと、会話は件名とリンクに「（まだ要�
 
 ### 手で入れる
 
-`install.sh` を使わないときは、最新のリリースタグを clone し（`git clone --branch v0.1.0 https://github.com/pathvector-studio/sounding.git`。タグは [Releases](https://github.com/pathvector-studio/sounding/releases) で確かめる。`main` は未リリースの変更を含みます）、そのディレクトリで次を行います。
+`install.sh` を使わないときは、最新のリリースタグを clone し（`git clone --branch v0.2.0 https://github.com/pathvector-studio/sounding.git`。タグは [Releases](https://github.com/pathvector-studio/sounding/releases) で確かめる。`main` は未リリースの変更を含みます）、そのディレクトリで次を行います。
 
 1. `cp .env.example .env` し、`chmod 600 .env`。`POSTGRES_PASSWORD`・`WEB_DB_PASSWORD`・`SESSION_SECRET`・`IDENTITY_SECRET` をそれぞれ `openssl rand -hex 32` の出力に置き換える（`IDENTITY_SECRET` は最初の起動のあとは変えない）。`FETCH_CONTACT` に連絡先のメールアドレスを書く
 2. `cp config/profile.example.yaml config/profile.yaml` し、追いたい WG・リスト・フィードを書く
@@ -201,7 +201,7 @@ docker compose exec sounding-worker python -m sounding show-digest [ID]         
 - **webhook（Discord / Slack）**：チャネルの設定で Incoming Webhook を作り、その URL を `WEBHOOK_URL` に書きます（Discord は「連携サービス」→「ウェブフック」、Slack は Incoming Webhooks アプリ）。URL 自体が資格情報なので、誰にも見せず、`.env` の外（git）に置かないでください。ホストが `discord.com` なら `content`、`hooks.slack.com` なら `text`、それ以外（互換サーバー）は両方を含む JSON を送ります。Discord の上限（2000 文字）に収まるよう、見出し・健康状態・会話ごとの件名と「現在地」の 1 行とリンク・件数・ダイジェストへのリンクの順にまとめ、入りきらない会話は「... +n / m」に省きます（リンクは必ず最後に残る）。リダイレクトは辿らず、2xx 以外は失敗です。
 - **email（SMTP）**：`SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASSWORD`、`SMTP_FROM`、`DIGEST_TO`（カンマ区切りで複数可）を書きます。ポート **587** は STARTTLS、**465** は最初から TLS です。サーバーが STARTTLS を出さないときは `starttls_unavailable` で失敗し、無暗号には戻りません（サーバー証明書は検証します）。`SMTP_USER` を空にするとログインしません。本文はプレーンテキストと HTML の両方です。
 - 有効にしたのに値が空や `change-me` のままのチャネルは、そのチャネルだけ `not_configured` で失敗として記録されます（ダイジェストの作成は止まりません）。
-- **記録と再送**：チャネルごとに成否、試行回数、最後の試行、短いエラー（`http_404`、`timeout`、`connect_error`、`smtp_auth_failed` など。URL・アドレス・サーバーの応答は入れない）を `deliveries` に残します。状態ページと `python -m sounding status` で見えます。送れたチャネルには二度送りません（同じ期間の作り直しでも）。失敗したチャネルは**次のダイジェストの実行で 1 回だけ**再送します（最初と合わせて 2 回まで。再送の対象は 3 日以内の期間のダイジェストだけ）。同じ日に手動で `digest --once` を続けて実行すると、その分も試行に数えます。
+- **記録と再送**：チャネルごとに成否、試行回数、最後の試行、短いエラー（`http_404`、`timeout`、`connect_error`、`tls_error`（証明書を検証できない）、`smtp_auth_failed` など。URL・アドレス・サーバーの応答は入れない）を `deliveries` に残します。状態ページと `python -m sounding status` で見えます。送れたチャネルには二度送りません（同じ期間の作り直しでも）。失敗したチャネルは**次のダイジェストの実行で 1 回だけ**再送します（最初と合わせて 2 回まで。再送の対象は 3 日以内の期間のダイジェストだけ）。同じ日に手動で `digest --once` を続けて実行すると、その分も試行に数えます。受け手が受け取っていないことが確かな一時的な失敗（`connect_error`、`http_429`、`http_502`〜`504`）は、同じ実行の中で 10 秒後に 1 回だけ送り直します（試行は 1 回と数えます）。worker と手動の `deliver` が同時に同じチャネルを送ろうとしても、送るのは片方だけです（もう片方は `in_progress`）。
 - **手動の再送**：`deliver` は 1 つのダイジェストを送り直します。試行回数の上限は無視しますが、送れたチャネルは `--force` を付けない限り飛ばします。
 
 ```bash
@@ -296,7 +296,7 @@ scripts/restore.sh --check /mnt/nas/sounding/<タイムスタンプ>            
 scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            # 本番の DB を置き換える（先に今の状態をバックアップする）
 ```
 
-`--check` と `--yes` はどちらも、まずスナップショットを使い捨ての DB に戻して行数を確かめ、その migration の版を今の版が知っているかを見ます（新しい版で取ったスナップショットなら、ここで止まり本番のデータには触りません）。`--yes` はそのあと、今の状態をバックアップし、`sounding-web` と `sounding-worker` を止め、データベースを作り直してダンプを戻し、行数を確かめてから今のイメージで起動し直し、`healthy` になるまで待ちます（途中で失敗しても worker と web は起動し直します。`--no-start` を付けると止めたままにします。前の版に戻すときに使います）。web の読み取り専用ロール `sounding_web` への権限もダンプに入っているので、復元後もそのまま読めます。`config/profile.yaml` と `.env` には触れません（スナップショットの `profile.yaml` は必要なら手でコピーして戻します）。
+`--check` と `--yes` はどちらも、まず `db.dump` が `MANIFEST` に記録した sha256 と合うかを見て、スナップショットを使い捨ての DB に戻して行数を確かめ、その migration の版を今の版が知っているかを見ます（途中で切れたコピーなど壊れたスナップショットや、新しい版で取ったスナップショットなら、ここで止まり本番のデータには触りません。v0.2.0 以前の `backup.sh` で取ったスナップショットには sha256 がないので、使い捨ての DB に戻せるかで確かめます）。`--yes` はそのあと、今の状態をバックアップし、`sounding-web` と `sounding-worker` を止め、データベースを作り直してダンプを戻し、行数を確かめてから今のイメージで起動し直し、`healthy` になるまで待ちます（途中で失敗しても worker と web は起動し直します。`--no-start` を付けると止めたままにします。前の版に戻すときに使います）。web の読み取り専用ロール `sounding_web` への権限もダンプに入っているので、復元後もそのまま読めます。`config/profile.yaml` と `.env` には触れません（スナップショットの `profile.yaml` は必要なら手でコピーして戻します）。
 
 - `BACKUP_DIR` は別のディスクか別のマシンに置いてください。同じディスクのバックアップはそのディスクと一緒に失われます。
 - **`.env` は含まれません**。`WEB_DB_PASSWORD`、`SESSION_SECRET`、LLM のキーなどは自分で安全な場所に控えてください。

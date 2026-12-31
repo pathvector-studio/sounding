@@ -23,6 +23,9 @@
 | `--budget-usd` | 2 | 使った額がこれに達したら、次のケースの前に止まる（残りは `not_run: budget`）。呼び出しごとの検査は `LLMClient` の日次予算と同じ仕組み（使い捨ての DB なので「その日」＝この実行） |
 | `--budget-usd` の上限 | 5 | 5 を超える値は `--allow-high-budget` がないと拒否（桁の打ち間違い対策） |
 | レート制限 | SDK が 429 を 2 回まで再試行 | それでも `rate_limited` で落ちたら、そのケースは `failed:rate_limited`、**残りのケースは呼ばずに** `not_run: rate_limited` |
+| 課金・残高 | — | HTTP 402、`insufficient_quota`、「credit balance」などの課金を理由にした拒否は `billing`。最初の 1 件で止まり（そのケースは `failed:billing`、残りは呼ばずに `not_run: billing`）、「課金ティアか残高の問題でモデルは回っていない」と表示して**終了コード 2**。キー自体は有効なことが多い。無料枠のプロジェクトでキーを発行し直す（か残高を足す）。記録は測定ではないので、`--out` がなければ一時ディレクトリに書き、`eval/runs/` の記録は上書きしない。コミットも `compare` もしない |
+| キーの拒否 | — | HTTP 401・403、または 400 で理由が `API_KEY_INVALID` / `invalid_api_key`（Gemini は無効なキーを 400 で返す）は `auth`。課金と同じく最初の 1 件で止まり（そのケースは `failed:auth`、残りは呼ばずに `not_run: auth`）、「キーが拒否された（課金でもケースの結果でもない）」と表示して**終了コード 2**。記録は `--out` がなければ一時ディレクトリ（`sounding-eval-auth-<モデル>.json`）で、`eval/runs/` の記録は上書きしない。環境ファイルの `LLM_API_KEY`（貼り残し・引用符・空白）と `LLM_API_BASE` を見直す。ほかの 400（受け付けないフィールドなど）は今までどおり `failed:http_400` で止まらない |
+| 中断・異常終了 | — | 途中の Ctrl-C は `interrupted`、想定外の例外は `crashed`。**それまでに終わったケースの出力と点は記録に残る**（当たったケースは `failed:interrupted` / `failed:crashed` で点なし、ただし払った費用は数える。残りは呼ばずに `interrupted` / `crashed`）。「N of M case(s) finished … partial run, not a measurement」と表示し、終了コードは Ctrl-C で **130**、例外で **2**（例外は型とスタックだけを出し、メッセージは出さない）。記録は `--out` がなければ一時ディレクトリ（`sounding-eval-interrupted-<モデル>.json` など）で、`eval/runs/` の記録は上書きしない。部分の記録なのでコミットも `compare` もせず、全ケースを回し直す |
 | `--pause-seconds` | 0 | ケースの間に待つ秒数（呼び出しはもともと 1 本ずつ）。レート制限に当たったら 10〜30 にして回し直す |
 | `EVAL_DATABASE_URL` | — | 未設定・空でない DB なら拒否。`scripts/eval-run.sh` が毎回新しいコンテナを立てて消す |
 | `--fake` | — | `FakeProvider` だけを使い、`LLM_*` は読まない（スクリプトは消してから動く）。記録は一時ディレクトリへ。`eval/runs/` には書けない |
@@ -104,6 +107,20 @@ ${EDITOR:-vi} ~/.config/sounding/eval.env      # LLM_API_KEY= の右に Google A
 grep -c '^LLM_API_KEY=.' ~/.config/sounding/eval.env   # 1 なら入っている（値は表示しない）
 ```
 
+### 2a. 環境ファイルの検査（キー不要の扱い・何も外に送らない）
+キーを貼った・差し替えた直後に、モデルを呼ばずに環境ファイルだけを確かめる。手順 4 と同じ `--budget-usd` を渡す。
+```bash
+(cd backend && uv run python -m sounding.evalset check-env --env-file ~/.config/sounding/eval.env --budget-usd 6 --allow-high-budget)
+```
+- ファイルを**テキストとして読むだけ**（シェルで読み込まない・プロバイダーを作らない・接続しない）。値は表示しない。キーは「set, <文字数> characters」「empty」「placeholder」と形の問題だけを出す。`LLM_PROVIDER`・`LLM_MODEL_*`・`LLM_API_BASE` のホストは秘密ではないので表示する。
+- 1 行 1 つ、`ok` / `warn` / `FAIL`。最後の行が `env: ok for run`（終了コード 0。`warn` があってもよい）か `env: problems above`（1）。ファイルが読めなければ 2。
+- 見るもの：
+  - 形式：権限が 600 か（ほかの人が読めれば `FAIL`）、`KEY=VALUE` でない行（中身は出さず行番号だけ）、BOM、Windows の改行（CR が値に残り、キーが拒否される）、同じキーの重複、値の前後の空白・閉じていない引用符・`$` などのシェル文字・全角文字（`eval-run.sh` がシェルで読んだとき書いたとおりにならない。`LLM_API_KEY= …` のように `=` のあとに空白があると、シェルは値を空にして残りをコマンドとして実行し、エラーにキーが出る）、使われないキー（`LLM_*` 以外）。
+  - 必須：`LLM_PROVIDER` が `anthropic` か `openai`、`LLM_API_KEY` が空・`change-me`・`<…>` のままでない、`openai` なら `LLM_MODEL_MAIN`。`LLM_API_BASE` は http(s) の URL で、Gemini のホストなら `/v1beta/openai/`、127.0.0.1 以外への平文の http は `FAIL`。キーが `AIza…`（Gemini）・`sk-ant-…`（Anthropic）で始まらなければ `warn` だけ。選んだケースが分割（チャンク）されるほど長いときだけ `LLM_MODEL_CHEAP` も必須（今の 13 ケースは分割されない）。
+  - 予算：`run` と同じ規則（0 以下・`--allow-high-budget` なしの 5 超は `FAIL`）。呼び出し回数（13 ケースで 15 回）と、サーバーが `usage` を返さなかったときの 1 回あたりの下限（出力の上限 `LLM_MAX_OUTPUT_TOKENS` × 出力の単価。単価表にないモデルは最高単価）を出し、予算に収まらなければ何回目までで `not_run: budget` になるかを `warn` で出す。入力の分は足していないので、実際の上限見積もりはこれより少し多い（15 回で $4.8 と出たら実際は $5.2 前後）。
+  - このシェルに `LLM_*` が出ていて、ファイルにないもの（`eval-run.sh` はファイルをシェルの上に読むので、その値も実行に入る）を `warn` で名前だけ出す。
+- キーが**有効か**は確かめない（それは事業者に送らないと分からない）。拒否されたら手順 4 の `STOPPED: the provider rejected the API key` のとおり。
+
 ### 3. 予行（キー不要・何も外に送らない）
 テストと、**本番と同じ `scripts/eval-run.sh --env-file` の経路**を手元のモック LLM サーバー（`python -m sounding.evalmock`、OpenAI 互換・127.0.0.1 だけで待つ）に向けて通す。
 ```bash
@@ -133,8 +150,23 @@ scripts/eval-run.sh --env-file "${TMPDIR:-/tmp}/sounding-mock.env" --budget-usd 
 time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd 6 --allow-high-budget
 ```
 - `--budget-usd 6 --allow-high-budget`：Gemini が `usage` を返さなかったときも 15 回ぶん（上限見積もり約 $0.35 × 15 ≈ $5.2）が収まる値。5 を超えるので `--allow-high-budget` が要る。表示される費用は最高単価での見積もりで、無料枠の実際の請求は 0。`usage` が返れば見積もりは $0.3 前後（8 ケースの初回は $0.16）。`tests/test_eval_mock_server.py` がこの値で全ケースが回りきることを固定している。
-- `rate_limited` で止まったら、同じコマンドに `--pause-seconds 20` を付けて回し直す（DB は毎回作り直される。記録は上書き）。
-- `config_error` はキー・モデル名、`failed:http_400` は互換レイヤーが受け付けないフィールド（上の節）、`failed:http_401` / `http_403` はキーか権限。
+- `rate_limited` で止まったら、同じコマンドに `--pause-seconds 20` を付けて回し直す（DB は毎回作り直される。止まった記録は一時ディレクトリに書かれ、`eval/runs/` の記録は回りきったときだけ上書きされる）。
+- `STOPPED: the provider refused the request for billing` と出て終了コード 2 なら、キーのプロジェクトが課金ティア（前払いの残高切れなど。2026-12-31 は HTTP 402「prepayment credits are depleted」で全ケースが未実行・費用 $0）。ケースの問題ではない。課金を有効にしていない無料枠のプロジェクトでキーを発行し直し、環境ファイルのキーを差し替えて同じコマンドを回す。
+- `STOPPED: the provider rejected the API key` と出て終了コード 2 なら、キーの貼り間違い・失効・権限（`failed:auth`、全ケース未実行・費用 $0）。課金の停止とは別の表示。環境ファイルのキーを貼り直して同じコマンドを回す。
+- `config_error` はキー・モデル名の未設定、`failed:http_400` は互換レイヤーが受け付けないフィールド（上の節）。
+
+止まり方の区別（どれも記録に残る。キー不要の `tests/test_eval_mock_server.py` が固定）：
+
+| 表示 | 記録 | 終了コード | 原因 | `eval/runs/` |
+|---|---|---|---|---|
+| `STOPPED: ... for billing` | `failed:billing` → 残り `billing` | 2 | 課金ティア・残高 | 書かない |
+| `STOPPED: ... rejected the API key` | `failed:auth` → 残り `auth` | 2 | キー | 書かない |
+| `INTERRUPTED on case ...` | 終わったケースは残る。`failed:interrupted` → 残り `interrupted` | 130 | Ctrl-C | 書かない（一時ディレクトリ） |
+| `CRASHED on case ...` | 終わったケースは残る。`failed:crashed` → 残り `crashed` | 2 | 想定外の例外 | 書かない（一時ディレクトリ） |
+| `STOPPED at --budget-usd on case ...` | 終わったケースは残る。当たったケース（呼び出しの途中なら `skipped:budget_exceeded` など）→ 残り `budget` | 2 | `--budget-usd` に達した | 書かない（一時ディレクトリ `sounding-eval-budget-<モデル>.json`。ベースラインにしない） |
+| `STOPPED by the provider's rate limit on case ...` | 終わったケースは残る。`failed:rate_limited` → 残り `rate_limited` | 2 | レート制限 | 書かない（一時ディレクトリ `sounding-eval-rate_limited-<モデル>.json`。`--pause-seconds` で回し直す） |
+
+`--out` がなければ、止まった記録は `eval/runs/` の完全な記録を上書きしない（前の記録との `diff` も出さない）。`--out` を付けたときはそこに書く。
 
 ### 5. 記録の検査と比較（キー不要・何も送らない）
 ```bash
@@ -218,6 +250,33 @@ PR には `run` の最後の行（費用・所要時間）・モデル名・`com
 - 費用（`run` の最後の行）、所要時間、モデル名、必須の検査の結果（`compare` の表）。
 - 記録（`backend/eval/runs/<版数>/<モデル>.json`）とベースラインの項目。入力が合成なので記録はコミットしてよい。ただし、生の出力にアドレスの形が出ていれば必須の検査 `address` が落ちているはずなので、コミットする前に中身を見る（`scripts/check-private-info.py` も git フックで検査する）。
 - `FakeProvider` の記録（`provider` が `fake`）は測定ではないので `eval/runs/` に置かない（`validate` が落とす）。
+
+## 前回の記録との差分（ベースラインを取り直したとき）
+`compare` はベースライン（合計の点）と比べて回帰かどうかを決める。`diff` はそれとは別に、**前回の記録と今回の記録**をケースごとに並べた 1 枚を出す。採点はし直さず、記録にある点を読むだけで、判定はしない（回帰の判定は今までどおり `compare`）。
+
+- `run` は、書き込む先（`--out`、なければ `eval/runs/<版数>/<モデル>.json`）に前の記録があれば、**実行の前に**それを読み、表のあとに差分を出す。`--previous <記録>` で比べる相手を指定できる（読めない・形式が違えば何も送らずに終了コード 2）。書き込む先にある記録が壊れているときは警告だけ出して、差分なしで回す。`--diff-report <ファイル>` で差分をファイルにも書く。
+- あとからでも比べられる：`uv run python -m sounding.evalset diff <前回> <今回> [--report <ファイル>]`（終了コード 0、読めなければ 2）。コミット済みの前回の記録と比べるなら、先に `git show HEAD:backend/eval/runs/state-v1/gemini-4-hydrogen.json > /tmp/eval-prev.json` で取り出しておく。
+
+```bash
+# 取り直しの本実行（前回の記録を上書きする。差分は自動で出る）
+time scripts/eval-run.sh --env-file ~/.config/sounding/eval.env --budget-usd <値> --diff-report /tmp/eval-diff.txt
+# キー不要の予行：同じ --out に good → false-agreement の順で回すと、全ケースが BROKE と出る
+scripts/eval-run.sh --fake good --out /tmp/eval-fake.json
+scripts/eval-run.sh --fake false-agreement --out /tmp/eval-fake.json --diff-report /tmp/eval-diff.txt
+```
+
+1 枚の読み方：
+| 部分 | 意味 |
+|---|---|
+| `before:` `after:` | 両方の記録の版数・プロバイダー/モデル・指紋・ケース数。指紋かモデルが違えば `note:` が出る（変化の原因がプロンプトかモデルか分けられない） |
+| `before` `after` 列 | ケースごとの `ok`／`FAIL`／`skip`（回っていない）／`-`（その記録にないケース） |
+| `change` 列 | `same`（両方合格）、`BROKE`（合格→不合格・未実行）、`fixed`（不合格→合格）、`still`（両方不合格）、`new`（今回だけ）、`gone`（前回だけ） |
+| `issues` `status` `citation` | 判定に使う 3 つの点。変わったら `前>今/満点`（満点も変われば `前/満点>今/満点`） |
+| `false_agr` | 今回の根拠のない「合意」の数 |
+| `cost` `time` | ケースごとの費用と所要（ケースの間の待ちは含まない）。変わったら `前>今`。`?` はその記録にない値（2026-12-31 より前の記録はケースごとの費用と所要、全体の所要を持たない） |
+| 下の行 | 合格ケース数・3 つの点・必須の検査の不合格・誤った合意・費用・所要の「前 -> 今」と、`BROKE:` `fixed:` `new:` などのケースの一覧 |
+
+記録には、ケースごとの `cost_usd`・`seconds`（`outputs` の各項目）と全体の `elapsed_seconds` が加わった。どれも省略できる（前の記録もそのまま `validate` を通る）。採点・ベースライン・`compare` には使わない。PR には `compare` の表と判定に加えて、この 1 枚を貼る。
 
 ## 意図的に悪くした版での確認（受け入れ基準 7）
 プロンプトを変えると指紋が変わるので、版数を上げないと `run` は始まらない。手元だけで次のようにして、**コミットしない**。

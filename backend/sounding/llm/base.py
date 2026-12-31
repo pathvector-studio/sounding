@@ -20,6 +20,8 @@ ERROR_CODES = (
     "refusal",
     "max_tokens",
     "rate_limited",
+    "billing",  # the account's credit, quota or prepaid balance: the request itself was never run
+    "auth",  # the API key was rejected (invalid, revoked, or no access): the request itself was never run
     "connection_error",
     "config_error",
     "budget_exceeded",

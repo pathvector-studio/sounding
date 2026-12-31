@@ -7,6 +7,10 @@
 ### 自動化したもの
 `backend/tests/test_deliver.py` の `test_real_webhook_to_a_local_receiver_lands_once_and_reruns_send_nothing`。127.0.0.1 の本物の HTTP の受け手に `digest --once` で送る（MockTransport を使わない）。500 → 失敗を記録、302 → 追わずに失敗、自動の再試行は 2 回で打ち切り、手で `deliver` すると 1 回だけ届き、そのあと `digest --once` と `deliver` を何度実行しても届かない。届かない受け手（`connect_error`）も確かめる。
 
+HTTPS の区間は `test_https_webhook_*` の 3 件。テストの中で openssl の CLI で使い捨ての CA と受け手の証明書を作り、127.0.0.1 の本物の HTTPS の受け手に送る。信頼していない CA → `tls_error`（何も POST されず、同じ実行では送り直さない）、CA を信頼させる（`SSL_CERT_FILE`）と次の実行で 1 回だけ届く。CA は信頼しているが証明書の名前が URL のホストと違う → `tls_error`。信頼できる証明書なら 503 を同じ実行で 1 回送り直して届き、そのあと `digest --once` と `deliver` では届かない。
+
+送る側の署名（受け手が HMAC で送り主を確かめる仕組み）はない。Discord / Slack の受信 webhook は URL そのものが秘密で、署名を検証しないため（入れるなら spec の判断が要る）。
+
 ### 残るもの（実チャネル）
 Discord または Slack の本物の URL で、届いた見た目を確かめる。
 

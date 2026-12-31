@@ -4,15 +4,21 @@
 #   scripts/drill-restore-upgrade.sh restore [--ref <branch-or-tag>] [--keep]
 #   scripts/drill-restore-upgrade.sh upgrade [--from <tag>] [--ref <branch-or-tag>] [--keep]
 #   scripts/drill-restore-upgrade.sh rollback [--from <tag>] [--ref <branch-or-tag>] [--keep]
+#   scripts/drill-restore-upgrade.sh failed-upgrade [--from <tag>] [--ref <branch-or-tag>] [--keep]
 #
 #   restore  install <ref> -> synthetic feed -> digest (webhook once) -> scripts/backup.sh -> a snapshot that claims a
-#            newer migration revision is refused by restore.sh --yes with live data untouched -> destroy the instance
+#            newer migration revision, and one whose db.dump is cut short (with and without the checksum in
+#            MANIFEST), are refused by restore.sh --yes with live data untouched -> destroy the instance
 #            (containers, volume, image, directory) -> install <ref> again into an empty directory -> put .env and
 #            the snapshot's profile.yaml back -> scripts/restore.sh --yes -> the data, profile and .env are the same.
 #   upgrade  install <from> (default: the newest vX.Y.Z tag) -> same data -> scripts/backup.sh -> install.sh again with
 #            <ref> (the documented update path) -> migrations at head, data, profile and .env the same.
 #   rollback upgrade as above, then back to <from> (README 「更新」): restore.sh --yes --no-start <pre-upgrade snapshot>
 #            -> install.sh with <from> -> version, migration revision, data, profile and .env as before the upgrade.
+#   failed-upgrade
+#            install <from> -> same data -> backup -> install.sh with a throwaway commit on top of <ref> whose new
+#            migrations change data and then fail -> install.sh stops, the worker logs the migration error, the database
+#            is exactly as before (revision, rows) -> install.sh with <from>, no restore -> everything as before.
 #   --ref    the version under test (default: the current branch). Only committed changes are tested.
 #   --keep   leave the instance and the work directory in place (the script prints how to remove them).
 #
@@ -22,7 +28,7 @@
 set -euo pipefail
 
 mode="${1:-}"
-case "$mode" in restore|upgrade|rollback) shift ;; -h|--help|"") sed -n '2,21p' "$0"; exit 0 ;; *) echo "unknown mode: $mode" >&2; exit 2 ;; esac
+case "$mode" in restore|upgrade|rollback|failed-upgrade) shift ;; -h|--help|"") sed -n '2,27p' "$0"; exit 0 ;; *) echo "unknown mode: $mode" >&2; exit 2 ;; esac
 ref=""
 from=""
 keep=0
@@ -31,7 +37,7 @@ while [ $# -gt 0 ]; do
     --ref) ref="${2:?--ref needs a value}"; shift 2 ;;
     --from) from="${2:?--from needs a value}"; shift 2 ;;
     --keep) keep=1; shift ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -120,9 +126,10 @@ people: []
 EOF
 }
 
+src="$repo"   # where install.sh fetches from (failed-upgrade: a throwaway clone with one extra commit)
 install() {  # <ref> [VAR=value ...]
   local r="$1"; shift
-  SOUNDING_DIR="$dir" SOUNDING_REPO="file://${repo}" SOUNDING_REF="$r" SOUNDING_INSTANCE="$instance" \
+  SOUNDING_DIR="$dir" SOUNDING_REPO="file://${src}" SOUNDING_REF="$r" SOUNDING_INSTANCE="$instance" \
     SOUNDING_PORT="$port" SOUNDING_NONINTERACTIVE=1 SOUNDING_FETCH_CONTACT="" SOUNDING_LLM_PROVIDER=none \
     env "$@" bash "${repo}/install.sh"
 }
@@ -249,6 +256,41 @@ refuse_newer() {  # <expected fingerprint>
   ok "worker and web kept running"
 }
 
+# A damaged snapshot (db.dump cut in half, as an interrupted copy leaves it) must be refused before restore.sh touches
+# the live database: by the checksum in MANIFEST, and, for a snapshot without one (older backup.sh), by the throwaway
+# restore. Neither may take the pre-restore backup, leave the throwaway database behind or stop worker and web.
+refuse_damaged() {  # <expected fingerprint>
+  step "a damaged snapshot (db.dump cut short): scripts/restore.sh --yes refuses it, live data untouched"
+  local d="${work}/damaged" size out n_before case_ expect
+  n_before="$(find "$backups" -mindepth 1 -maxdepth 1 -name '2*Z' | wc -l | tr -d ' ')"
+  size="$(wc -c < "${snap}/db.dump" | tr -d ' ')"
+  for case_ in checksum no-checksum; do
+    rm -rf "$d"; mkdir -p "$d"
+    head -c "$((size / 2))" "${snap}/db.dump" > "${d}/db.dump"
+    if [ "$case_" = checksum ]; then
+      cp "${snap}/MANIFEST" "${d}/MANIFEST"
+      grep -q '^dump_sha256=' "${d}/MANIFEST" || fail "backup.sh did not record dump_sha256 in MANIFEST"
+      expect="does not match the checksum in MANIFEST"
+    else
+      grep -v '^dump_sha256=' "${snap}/MANIFEST" > "${d}/MANIFEST"
+      expect="could not be restored into a throwaway database"
+    fi
+    if out="$(cd "$dir" && BACKUP_DIR="$backups" scripts/restore.sh --yes "$d" 2>&1)"; then
+      echo "$out" >&2; fail "restore.sh --yes accepted a damaged snapshot (${case_})"
+    fi
+    printf '%s\n' "$out" | grep -q "$expect" || { echo "$out" >&2; fail "restore.sh failed for another reason (${case_})"; }
+    ok "refused (${case_}): ${expect}"
+  done
+  compare "$1" "$(fingerprint)" "after the refused restores"
+  [ "$(find "$backups" -mindepth 1 -maxdepth 1 -name '2*Z' | wc -l | tr -d ' ')" = "$n_before" ] \
+    || fail "restore.sh took a pre-restore backup although the snapshot was refused"
+  [ "$(psql_q "select count(*) from pg_database where datname = 'sounding_restore_check'")" = 0 ] \
+    || fail "the throwaway database sounding_restore_check was left behind"
+  [ "$(compose ps --status running --services | grep -c '^sounding-\(worker\|web\)$')" = 2 ] \
+    || fail "worker and web are not running after the refused restores"
+  ok "no pre-restore backup taken, no throwaway database left, worker and web kept running"
+}
+
 upgrade_to() {  # <ref>: the update path in README (install.sh again with the new ref)
   step "upgrade: install.sh again with ${1} (the update path in README)"
   rm -f "${dir}/docker-compose.override.yml"   # test the new version's own compose file
@@ -258,12 +300,118 @@ upgrade_to() {  # <ref>: the update path in README (install.sh again with the ne
   wait_up
 }
 
-if [ "$mode" = restore ]; then
+# A throwaway clone of this repository with one commit on top of <ref>: two new migrations, the first creates a table
+# and changes rows that the drill counts, the second fails. An update that skips versions runs several migrations in
+# one go like this; all of them must be rolled back together (one transaction, backend/alembic/env.py).
+make_broken() {  # <ref>: sets src; install.sh then installs branch drill-broken from it
+  local r="$1" versions head
+  src="${work}/src"
+  git clone -q --no-hardlinks "$repo" "$src"
+  git -C "$src" checkout -q -b drill-broken "$(git -C "$repo" rev-parse "${r}^{commit}")"
+  versions="${src}/backend/alembic/versions"
+  head="$(python3 - "$versions" <<'EOF'
+import pathlib, re, sys
+revs, downs = set(), set()
+for f in pathlib.Path(sys.argv[1]).glob("*.py"):
+    s = f.read_text()
+    revs |= set(re.findall(r'^revision\s*=\s*"([^"]+)"', s, re.M))
+    downs |= set(re.findall(r'^down_revision\s*=\s*"([^"]+)"', s, re.M))
+(head,) = revs - downs
+print(head)
+EOF
+)"
+  cat > "${versions}/9001_drill_partial.py" <<EOF
+"""drill: changes data, then the next migration fails (scripts/drill-restore-upgrade.sh failed-upgrade)"""
+from alembic import op
+
+revision = "9001"
+down_revision = "${head}"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.execute("CREATE TABLE drill_partial (id int)")
+    op.execute("UPDATE sources SET last_status = 'changed by the failed upgrade'")
+    op.execute("DELETE FROM deliveries")
+
+
+def downgrade() -> None:
+    pass
+EOF
+  cat > "${versions}/9002_drill_fail.py" <<'EOF'
+"""drill: a migration that fails (scripts/drill-restore-upgrade.sh failed-upgrade)"""
+from alembic import op
+
+revision = "9002"
+down_revision = "9001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.execute("SELECT 1 / 0")
+
+
+def downgrade() -> None:
+    pass
+EOF
+  git -C "$src" add backend/alembic/versions
+  git -C "$src" -c user.name=drill -c user.email=drill@example.com -c core.hooksPath=/dev/null \
+    commit -q -m "drill: a migration that fails"
+  ok "throwaway commit on ${r} (alembic ${head} -> 9001 changes rows -> 9002 fails), branch drill-broken in ${src}"
+}
+
+if [ "$mode" = failed-upgrade ]; then
+  seed "$from"
+  wait_up
+  old_version="$(cat "${dir}/VERSION")"
+  before="$(fingerprint)"; rev_before="$(alembic_rev)"
+  backup   # README: take a backup before updating (not used below: the failed upgrade must not need it)
+  step "a broken new version: ${ref} plus migrations that change data and then fail"
+  make_broken "$ref"
+
+  step "upgrade: install.sh with the broken version (the update path in README) must fail"
+  rm -f "${dir}/docker-compose.override.yml"
+  install drill-broken SOUNDING_NO_START=1
+  guard_names
+  if out="$(install drill-broken 2>&1)"; then
+    printf '%s\n' "$out" | tail -n 20 >&2; fail "install.sh succeeded with a failing migration"
+  fi
+  grep -q "did not become healthy" <<< "$out" || { printf '%s\n' "$out" | tail -n 30 >&2; fail "install.sh failed for another reason"; }
+  ok "install.sh stopped: Some services did not become healthy"
+  out="$(compose logs --no-log-prefix sounding-worker 2>&1)"   # not piped into grep -q: SIGPIPE + pipefail
+  grep -q "DivisionByZero" <<< "$out" \
+    || { printf '%s\n' "$out" | tail -n 40 >&2; fail "the worker log does not show the migration error"; }
+  ok "the worker log shows the migration error (docker compose logs sounding-worker)"
+  [ "$(alembic_rev)" = "$rev_before" ] || fail "alembic revision ${rev_before} -> $(alembic_rev) after the failed upgrade"
+  [ "$(psql_q "select count(*) from information_schema.tables where table_name = 'drill_partial'")" = 0 ] \
+    || fail "the table of the first new migration is left behind"
+  ok "alembic still ${rev_before}; the first new migration's table is gone"
+  compare "$before" "$(fingerprint)" "after the failed upgrade (no restore)"
+
+  step "go back: install.sh with ${from}, without restoring anything (docs/operations.md 5 章 6)"
+  install "$from" SOUNDING_NO_START=1
+  guard_names
+  install "$from"
+  wait_up
+
+  step "verify"
+  after="$(fingerprint)"; rev_after="$(alembic_rev)"
+  [ "$(cat "${dir}/VERSION")" = "$old_version" ] || fail "VERSION is $(cat "${dir}/VERSION"), not ${old_version}"
+  [ "$rev_after" = "$rev_before" ] || fail "alembic revision ${rev_before} -> ${rev_after}"
+  ok "back at ${from} (${old_version}), alembic ${rev_after}"
+  compare "$before" "$after" "back at ${from}"
+  check_served
+  printf '\nPASS: failed-upgrade drill %s -> %s + failing migration -> %s: the failed upgrade left digest %s, rows, revision, profile.yaml and .env as they were; %s started again without a restore.\n' \
+    "$from" "$ref" "$from" "$digest_id" "$from"
+elif [ "$mode" = restore ]; then
   seed "$ref"
   wait_up
   before="$(fingerprint)"; rev_before="$(alembic_rev)"
   backup
   refuse_newer "$before"
+  refuse_damaged "$before"
   mkdir -m 700 "$vault"; cp -p "${dir}/.env" "${vault}/.env"
   ok ".env kept aside (as the operator keeps it outside the backup)"
 
