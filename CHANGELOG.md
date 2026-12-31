@@ -20,6 +20,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ### Fixed
 - Backup: `scripts/backup.sh` records the sha256 of `db.dump` in `MANIFEST`, and `scripts/restore.sh` (`--check` and `--yes`) refuses a snapshot whose dump does not match it, or cannot be restored into the throwaway database, with a message that says the snapshot is damaged and live data was not touched. Snapshots from older versions (no checksum) are still accepted and checked by the throwaway restore.
 - Delivery: the worker and a manual `deliver` / `digest --once` running at the same time no longer send the same digest to the same channel twice; the later one reports `in_progress` and sends nothing (`deliver` exits 1).
+- Developers: an evaluation run stopped part way by Ctrl-C or an unexpected error no longer loses the cases that already finished (and were paid for). The record is still written, marked `interrupted` / `crashed` and called a partial run that is not a baseline; without `--out` it goes to the temp directory, never over the committed record in `eval/runs/` (exit 130 on Ctrl-C, 2 on an error). Nothing changes for users.
 
 ## [0.2.0] - 2026-12-31
 

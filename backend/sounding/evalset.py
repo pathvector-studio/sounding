@@ -28,6 +28,7 @@ import re
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -683,18 +684,29 @@ AUTH_MESSAGE = (
     "in the env file (pasted whole, no quotes or spaces, from the project you meant), and LLM_API_BASE for the "
     "provider that issued it, then run again on a fresh database (docs/eval-run.md)."
 )
-# Stops that mean the model never ran: the record is kept out of eval/runs/ and the exit status is 2.
-NO_MEASUREMENT_STOPS = {"billing": BILLING_MESSAGE, "auth": AUTH_MESSAGE}
+_PARTIAL = (
+    "{done} of {total} case(s) finished and are kept in the record; {not_run} have no model output, so it is "
+    "a partial run, not a measurement (do not commit it or make a baseline of it). Run all the cases again on a "
+    "fresh database (docs/eval-run.md)."
+)
+INTERRUPTED_MESSAGE = "INTERRUPTED on case {case} (Ctrl-C): " + _PARTIAL
+CRASHED_MESSAGE = "CRASHED on case {case} (an error, see above): " + _PARTIAL
+# Stops after which the record is not a measurement (the model never ran: billing, auth; or the run was
+# cut short: interrupted, crashed): it is kept out of eval/runs/ and the exit status is 2 (130 on Ctrl-C).
+NO_MEASUREMENT_STOPS = {"billing": BILLING_MESSAGE, "auth": AUTH_MESSAGE,
+                        "interrupted": INTERRUPTED_MESSAGE, "crashed": CRASHED_MESSAGE}
+STOP_EXIT = {"interrupted": 130}
 
 
 def no_measurement_stop(record: dict[str, Any]) -> tuple[str, str] | None:
-    """``(code, message)`` for a run stopped by a ``billing`` or ``auth`` failure, or None."""
+    """``(code, message)`` for a run stopped by ``billing``, ``auth``, ``interrupted`` or ``crashed``, or None."""
     cases = record["cases"]
     for c in cases:
         _, sep, code = (c["not_run"] or "").rpartition(":")  # the case that hit it is "failed:<code>"
         if sep and code in NO_MEASUREMENT_STOPS:
             not_run = sum(1 for x in cases if x["not_run"])
-            return code, NO_MEASUREMENT_STOPS[code].format(case=c["id"], not_run=not_run, total=len(cases))
+            return code, NO_MEASUREMENT_STOPS[code].format(
+                case=c["id"], not_run=not_run, total=len(cases), done=len(cases) - not_run)
     return None
 
 
@@ -788,6 +800,20 @@ def run_case(session_factory: Callable[[], Session], client: LLMClient, case: Ca
     return out
 
 
+def _last_call_id(session_factory: Callable[[], Session]) -> int:
+    with session_factory() as s:
+        return s.scalar(select(func.coalesce(func.max(LlmCall.id), 0))) or 0
+
+
+def _cost_since(session_factory: Callable[[], Session], after_id: int) -> Decimal:
+    """What the calls logged after ``after_id`` cost (a case cut short); 0 if the database is gone too."""
+    try:
+        with session_factory() as s:
+            return Decimal(s.scalar(select(func.coalesce(func.sum(LlmCall.cost_usd), 0)).where(LlmCall.id > after_id)))
+    except Exception:  # noqa: BLE001 - the record is still worth writing
+        return Decimal(0)
+
+
 def run_cases(
     session_factory: Callable[[], Session], client: LLMClient, cases: list[Case], *,
     budget_usd: Decimal | None = None, pause_seconds: float = 0.0, sleep: Callable[[float], None] = time.sleep,
@@ -802,6 +828,8 @@ def run_cases(
     (``not_run: billing``): every further request would be refused the same way, and it says nothing
     about the cases. A rejected key (``auth``: HTTP 401/403, Gemini's 400 API_KEY_INVALID) stops it the
     same way (``not_run: auth``). ``pause_seconds`` waits between cases (calls are already sequential).
+    Ctrl-C or an exception part way (``interrupted`` / ``crashed``) also stops it, and the record still
+    comes back with every case that finished; the case it hit is ``failed:<code>`` (its cost counted).
 
     Each output also keeps what the case cost and how long it took (pauses excluded), and the record
     keeps the whole run's time, so ``diff`` can show them next to an earlier run (not scored).
@@ -817,10 +845,26 @@ def run_cases(
             results.append(case_result(case, [], not_run=stop))
             runs.append({"id": case.id, "steps": [], "cost_usd": "0", "seconds": 0.0})
             continue
-        if i and pause_seconds > 0:
-            sleep(pause_seconds)
-        case_started = clock()
-        steps = run_case(session_factory, client, case)
+        case_started: float | None = None  # None: stopped during the pause, before the case began
+        last_call = _last_call_id(session_factory)
+        try:
+            if i and pause_seconds > 0:
+                sleep(pause_seconds)
+            case_started = clock()
+            steps = run_case(session_factory, client, case)
+        except (KeyboardInterrupt, Exception) as exc:  # noqa: BLE001 - kept in the record, never swallowed silently
+            # Ctrl-C or a crash part way: keep every case that finished. This case is not scored (its
+            # finished steps are dropped), but what its calls cost is still counted.
+            stop = "interrupted" if isinstance(exc, KeyboardInterrupt) else "crashed"
+            case_cost = _cost_since(session_factory, last_call)
+            spent += case_cost
+            results.append(case_result(case, [], not_run=f"failed:{stop}"))
+            runs.append({"id": case.id, "steps": [], "cost_usd": str(case_cost),
+                         "seconds": 0.0 if case_started is None else round(clock() - case_started, 1)})
+            if stop == "crashed":  # where, not what: the message could carry request or output text
+                print(f"case {case.id} crashed: {type(exc).__name__} (the record keeps the cases before it)\n"
+                      + "".join(traceback.format_tb(exc.__traceback__)), file=sys.stderr)
+            continue
         case_seconds = round(clock() - case_started, 1)
         if steps and steps[-1].code in STOP_CODES:
             stop = steps[-1].code
@@ -1359,7 +1403,7 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     print(f"running {len(cases)} cases with {provider.name}/{provider.model_for('main')} "
           f"(budget ${args.budget_usd}, pause {args.pause_seconds}s)", file=sys.stderr)
     record = run_cases(sf, client, cases, budget_usd=args.budget_usd, pause_seconds=args.pause_seconds)
-    stop = no_measurement_stop(record)  # billing or a rejected key: the model never ran
+    stop = no_measurement_stop(record)  # billing / rejected key (never ran), or interrupted / crashed (partial)
     if stop and not args.out:  # not a measurement: never over a committed record in eval/runs/
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", record["model"])
         path = Path(tempfile.gettempdir()) / f"sounding-eval-{stop[0]}-{safe}.json"
@@ -1371,7 +1415,7 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     print(f"cost: ${record['cost_usd']}  time: {record['elapsed_seconds']:.0f}s  record: {path}")
     if stop:
         print(stop[1], file=sys.stderr)
-        return 2
+        return STOP_EXIT.get(stop[0], 2)
     return 0 if record["totals"]["failed_cases"] == 0 else 1
 
 
