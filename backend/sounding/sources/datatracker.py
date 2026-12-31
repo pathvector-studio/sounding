@@ -284,6 +284,89 @@ class DatatrackerAdapter:
         notes = (f"unknown_states:{unknown}",) if unknown else ()
         return Snapshot(kept, truncated, self.requests - before, notes)
 
+    # --- document history (stage 3b preparation; NOT wired into any job) -------------------------
+
+    def fetch_history(self, name: str, since: datetime | None = None) -> History:
+        """The events of one document after ``since`` (specs/ext-datatracker.md, stage 3b, docevent).
+
+        UNCONFIRMED SHAPE: the docevent resource has not been checked against the real API (the spec's
+        "未確認の前提" row 4). The request ``/api/v1/doc/docevent/?format=json&doc__name=<name>&time__gt=<since>``
+        and the object fields (``id``, ``time``, ``type``, ``rev``, ``expires``) are assumptions. Only those
+        fields are read; ``desc`` and ``by`` (free text and a person) are never kept (R15). One request per
+        page, at most DATATRACKER_MAX_PAGES pages; events come back sorted by (time, id) client side because
+        the document resource refuses ``order_by`` and the docevent resource is not known to accept it.
+        """
+        if not self._settings.fetch_contact_is_set:
+            raise SourceSkipped("fetch_contact_not_set")
+        if not isinstance(name, str) or not _DOC_NAME_RE.match(name):
+            raise SourceError("unsupported_key")
+        params: dict[str, Any] = {"format": "json", "doc__name": name, "limit": PAGE_SIZE}
+        if since is not None:
+            since = since if since.tzinfo else since.replace(tzinfo=UTC)
+            params["time__gt"] = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+        url = f"{self._base}/api/v1/doc/docevent/?" + urlencode(params)
+        before = self.requests
+        events: dict[int, HistoryEvent] = {}
+        for _data, objects in self._pages(url, max(1, self._settings.datatracker_max_pages)):
+            for obj in objects:
+                ev = _parse_history_event(obj)
+                if since is not None and ev.time <= since:
+                    continue  # the filter is the server's; do not trust it blindly
+                events.setdefault(ev.id, ev)
+        ordered = sorted(events.values(), key=lambda e: (e.time, e.id))
+        return History(name=name, events=ordered, requests=self.requests - before)
+
+
+@dataclass(frozen=True)
+class HistoryEvent:
+    """One docevent, reduced to what carries no person: id, time, event type slug, revision, deadline."""
+
+    id: int
+    time: datetime
+    type: str
+    rev: str | None
+    expires: datetime | None  # present on Last Call events (assumed field name; unconfirmed)
+
+
+@dataclass(frozen=True)
+class History:
+    name: str
+    events: list[HistoryEvent]
+    requests: int = 0
+
+
+def _parse_history_event(obj: Any) -> HistoryEvent:
+    if not isinstance(obj, dict):
+        raise SourceError("unexpected_response")
+    eid, etype, rev = obj.get("id"), obj.get("type"), obj.get("rev")
+    if not isinstance(eid, int) or isinstance(eid, bool):
+        raise SourceError("unexpected_response")
+    if not isinstance(etype, str) or not etype.strip():
+        raise SourceError("unexpected_response")
+    if rev is not None and not isinstance(rev, str):
+        raise SourceError("unexpected_response")
+    time = _parse_time(obj.get("time"))
+    if time is None:
+        raise SourceError("unexpected_response")
+    return HistoryEvent(
+        id=eid,
+        time=time,
+        type=etype.strip(),
+        rev=rev.strip() if isinstance(rev, str) and rev.strip() else None,
+        expires=_parse_time(obj.get("expires")),
+    )
+
+
+def last_call_deadline(history: History, now: datetime) -> datetime | None:
+    """The deadline of the latest event that carries one, if it is still ahead of ``now``.
+
+    Which event types carry a deadline is not decided (stage 3b, unconfirmed): any event with ``expires``
+    counts, the latest by (time, id) wins, a past deadline is None (nothing is guessed)."""
+    for ev in reversed(history.events):
+        if ev.expires is not None:
+            return ev.expires if ev.expires > now else None
+    return None
+
 
 def retry_after_until(value: str | None, now: datetime) -> datetime | None:
     """Parse a Retry-After header (seconds or an HTTP date); None when absent, unreadable or past. Capped at 7 days."""
