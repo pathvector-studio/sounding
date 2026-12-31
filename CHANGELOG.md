@@ -33,6 +33,8 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 - OpenAI-compatible servers: Gemini's endpoint (`LLM_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai/`) gets `max_tokens` instead of `max_completion_tokens`, and a server that returns no token usage is charged the upper bound, so the daily budget still stops it. `docs/eval-run.md` shows a Gemini free-tier example (synthetic cases only: free-tier input is used by Google to improve its products).
 - `docker compose up -d --build` no longer recreates `sounding-worker` and `sounding-web` when nothing changed: only the worker builds the shared image now, so it is built once and keeps its id.
 - Developers: the evaluation-set scorer pairs expected and output issues by the largest total ref overlap instead of greedily, so the result no longer depends on the order the model lists its issues (a tie had failed a correct `gemini-4-hydrogen` answer as a false agreement); `rescore --write` re-scores a stored record from its raw outputs without calling the model. Nothing changes for users.
+- Delivery: a webhook or email that fails in a way the receiver cannot have taken it (`connect_error`, `http_429`, `http_502`–`504`) is tried once more 10 seconds later in the same run instead of waiting a day for the next digest. It still counts as one attempt.
+- Delivery: the worker and a manual `deliver` / `digest --once` running at the same time no longer send the same digest to the same channel twice; the later one reports `in_progress` and sends nothing (`deliver` exits 1).
 
 ## [0.1.0] - 2026-11-12
 

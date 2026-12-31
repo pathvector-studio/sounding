@@ -6,7 +6,10 @@
   ``last_attempt_at`` and ``error`` (a short fixed token such as ``http_404``, never server output).
 * A channel already ``sent`` is never sent again (unless a person forces it with ``deliver --force``).
 * A failed channel is tried once more on the next digest run (``MAX_ATTEMPTS`` = 2 in all). A person running
-  ``deliver`` by hand is not held to that limit.
+  ``deliver`` by hand is not held to that limit. A transient error (``TRANSIENT_ERRORS``) is also tried once more
+  in the same run, after a short pause; that counts as the same attempt.
+* While a channel is being sent its row is locked (``FOR UPDATE NOWAIT``); a second process that tries the same
+  channel meanwhile gets ``in_progress`` and sends nothing.
 * An enabled channel that is empty or still ``change-me`` fails with ``not_configured``; it never stops the digest job.
 * Secrets (SMTP user and password, the webhook URL, the addresses) are never logged, stored or put into an
   exception that leaves this module: errors are mapped to tokens and the original exception is dropped.
@@ -23,6 +26,7 @@ import logging
 import smtplib
 import socket
 import ssl
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
@@ -32,6 +36,8 @@ from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from sounding.config import Settings
@@ -50,6 +56,12 @@ SEND_CHANNELS = ("email", "webhook")  # the channels that need sending, in this 
 KNOWN_CHANNELS = frozenset({"web", "email", "webhook", "atom"})
 MAX_ATTEMPTS = 2  # the first try plus one retry on the next run
 RETRY_WINDOW = timedelta(days=3)  # earlier digests older than this (by period end) are not retried automatically
+# Errors where the receiver most likely did not take the message (no connection, rate limit, gateway down):
+# tried once more within the same run instead of waiting for the next digest run. A timeout, a 500 or an SMTP
+# disconnect is not here: the message may have arrived, and a quick second try would likely duplicate it.
+TRANSIENT_ERRORS = frozenset({"connect_error", "http_429", "http_502", "http_503", "http_504"})
+TRANSIENT_RETRY_SECONDS = 10
+_sleep = time.sleep  # tests replace this
 NOTE_RESERVE = 20  # room for the "... +n / m" line
 WEBHOOK_LIMIT = 1990  # Discord's content limit is 2000 characters
 NO_CHANNELS = "no sending channel enabled (email, webhook)"
@@ -332,11 +344,7 @@ SENDERS.update(email=send_email, webhook=send_webhook)
 
 # --- recording -----------------------------------------------------------------------------------
 
-def _attempt(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> str | None:
-    """None when sent, else the error token."""
-    err = config_error(settings, channel)
-    if err:
-        return err
+def _send_once(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> str | None:
     try:
         SENDERS[channel](settings, body, language, digest_id)
     except DeliveryError as exc:
@@ -347,25 +355,49 @@ def _attempt(settings: Settings, channel: str, body: dict[str, Any], language: s
     return None
 
 
+def _attempt(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> str | None:
+    """None when sent, else the error token. A transient error (``TRANSIENT_ERRORS``) is tried once more after
+    ``TRANSIENT_RETRY_SECONDS``; both tries together count as one attempt."""
+    err = config_error(settings, channel)
+    if err:
+        return err
+    err = _send_once(settings, channel, body, language, digest_id)
+    if err in TRANSIENT_ERRORS:
+        log.warning("digest %d: %s delivery got %s, trying once more in %ds", digest_id, channel, err, TRANSIENT_RETRY_SECONDS)
+        _sleep(TRANSIENT_RETRY_SECONDS)
+        err = _send_once(settings, channel, body, language, digest_id)
+    return err
+
+
 def _deliver_one(
     session_factory: SessionFactory, settings: Settings, digest_id: int, channel: str,
     body: dict[str, Any], language: str, *, force: bool, honor_limit: bool,
 ) -> str:
-    with session_factory() as s:
-        row = s.scalar(select(Delivery).where(Delivery.digest_id == digest_id, Delivery.channel == channel))
-        if row is None:
-            row = Delivery(digest_id=digest_id, channel=channel, status="pending", attempts=0)
-            s.add(row)
-        elif row.status == "sent" and not force:
-            return "already_sent"
-        elif honor_limit and row.status != "sent" and (row.attempts or 0) >= MAX_ATTEMPTS:
-            return f"gave_up({row.error or 'unknown'})"
+    with session_factory() as s:  # make sure the row exists (a concurrent insert of the same row is a no-op)
+        s.execute(
+            pg_insert(Delivery).values(digest_id=digest_id, channel=channel, status="pending", attempts=0)
+            .on_conflict_do_nothing(index_elements=["digest_id", "channel"])
+        )
         s.commit()
-        row_id = row.id
-    err = _attempt(settings, channel, body, language, digest_id)
     with session_factory() as s:
-        row = s.get(Delivery, row_id)
-        assert row is not None
+        # The row stays locked until the result is written, so a second sender (the worker's digest job and a
+        # person's `deliver` or `digest --once` at the same time) cannot send the same channel twice.
+        try:
+            row = s.scalars(
+                select(Delivery).where(Delivery.digest_id == digest_id, Delivery.channel == channel)
+                .with_for_update(nowait=True)
+            ).one()
+        except OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "55P03":  # lock_not_available; anything else is a real error
+                raise
+            s.rollback()
+            log.info("digest %d: %s delivery skipped: another process is sending it", digest_id, channel)
+            return "in_progress"
+        if row.status == "sent" and not force:
+            return "already_sent"
+        if honor_limit and row.status != "sent" and (row.attempts or 0) >= MAX_ATTEMPTS:
+            return f"gave_up({row.error or 'unknown'})"
+        err = _attempt(settings, channel, body, language, digest_id)
         row.attempts = (row.attempts or 0) + 1
         row.last_attempt_at = datetime.now(UTC)
         row.status = "failed" if err else "sent"
