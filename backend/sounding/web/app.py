@@ -94,6 +94,7 @@ def create_app(
     public_origin = "{0.scheme}://{0.netloc}".format(urlsplit(base_url))
     cookie_secure = base_url.lower().startswith("https")
     env = _Env(settings)
+    dt_base = settings.ietf_datatracker_base if settings.datatracker_enabled else None  # None: no process state shown
     throttle = throttle or auth.LoginThrottle()
     atom_path = f"/feed/{auth.feed_token(secret)}.atom"
 
@@ -263,7 +264,7 @@ def create_app(
     @app.get("/api/conversations/{conversation_id}")
     def api_conversation(conversation_id: int) -> dict[str, Any]:
         with session_factory() as s:
-            c = queries.conversation_detail(s, conversation_id, env.language())
+            c = queries.conversation_detail(s, conversation_id, env.language(), datatracker_base=dt_base)
         if c is None:
             raise not_found("conversation")
         return c
@@ -298,7 +299,7 @@ def create_app(
     @app.get("/conversations/{conversation_id}")
     def page_conversation(conversation_id: int) -> Response:
         with session_factory() as s:
-            c = queries.conversation_detail(s, conversation_id, env.language())
+            c = queries.conversation_detail(s, conversation_id, env.language(), datatracker_base=dt_base)
         if c is None:
             raise not_found("conversation")
         return render("conversation.html", c=c, sources_by_ref={x["ref"]: x for x in (c["state"] or {}).get("sources", [])})

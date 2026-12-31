@@ -51,12 +51,12 @@ class Source(Base):
     __tablename__ = "sources"
     __table_args__ = (
         UniqueConstraint("kind", "key"),
-        CheckConstraint("kind IN ('ietf_mail', 'rss')", name="kind"),
+        CheckConstraint("kind IN ('ietf_mail', 'rss', 'datatracker')", name="kind"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text)  # ietf_mail | rss
-    key: Mapped[str] = mapped_column(Text)  # list name | feed URL
+    kind: Mapped[str] = mapped_column(Text)  # ietf_mail | rss | datatracker
+    key: Mapped[str] = mapped_column(Text)  # list name | feed URL | group:<wg> / prefix:<draft prefix>
     url: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=true())
     cursor: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
@@ -131,7 +131,32 @@ class Event(Base):
     ref: Mapped[str | None] = mapped_column(Text)
     occurred_at: Mapped[datetime] = _ts()
     data: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Events without an item (Datatracker) are deduplicated on this key; mail events leave it NULL.
+    dedupe_key: Mapped[str | None] = mapped_column(Text, unique=True)
     created_at: Mapped[datetime] = _ts(server_default=_NOW)
+
+
+class Document(Base):
+    """The latest Datatracker snapshot of one document (specs/ext-datatracker.md, R5). Shared layer.
+
+    Procedural metadata only (no abstract, no people), so CONTENT_RETENTION_DAYS does not apply (R16)."""
+
+    __tablename__ = "documents"
+    __table_args__ = (Index("ix_documents_group_acronym", "group_acronym"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True)  # without the revision
+    rev: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    group_acronym: Mapped[str | None] = mapped_column(Text)
+    stream: Mapped[str | None] = mapped_column(Text)
+    states: Mapped[dict[str, Any]] = mapped_column(JSONB)  # state type -> {"slug", "name"}
+    rfc_number: Mapped[int | None] = mapped_column(Integer)
+    replaced_by: Mapped[str | None] = mapped_column(Text)
+    dt_updated_at: Mapped[datetime | None] = _ts()
+    first_seen_at: Mapped[datetime] = _ts(server_default=_NOW)
+    last_seen_at: Mapped[datetime] = _ts(server_default=_NOW)
+    updated_at: Mapped[datetime] = _ts(server_default=_NOW)
 
 
 class JobRun(Base):

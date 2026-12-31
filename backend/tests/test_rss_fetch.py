@@ -15,6 +15,7 @@ from sounding.jobs import default_adapters, run_fetch
 from sounding.models import Conversation, JobRun, Source
 from sounding.models import Item as ItemRow
 from sounding.profile import Feed, Ietf, Profile
+from sounding.sources import http as http_mod
 from sounding.sources import rss as rss_mod
 from sounding.sources.base import SourceError
 from sounding.sources.rss import RssAdapter, user_agent
@@ -343,7 +344,7 @@ def test_rss_runs_without_contact_while_ietf_is_skipped(session):
 def test_default_adapters_registers_rss_after_ietf():
     adapters = default_adapters(make_settings())
     try:
-        assert list(adapters) == ["ietf_mail", "rss"]
+        assert list(adapters) == ["ietf_mail", "datatracker", "rss"]
         assert adapters["rss"].kind == "rss" and not hasattr(adapters["rss"], "fetch_by_ids")
     finally:
         for a in adapters.values():
@@ -351,7 +352,7 @@ def test_default_adapters_registers_rss_after_ietf():
 
 
 def test_user_agent_with_and_without_contact(monkeypatch):
-    monkeypatch.setattr(rss_mod, "app_version", lambda: "1.2.3")
+    monkeypatch.setattr(http_mod, "app_version", lambda: "1.2.3")
     repo = "https://github.com/pathvector-studio/sounding"
     assert user_agent(make_settings()) == f"Sounding/1.2.3 (+{repo}; {CONTACT})"
     for contact in ("", "   ", "change-me", "change-me-please"):

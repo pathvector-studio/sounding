@@ -110,9 +110,23 @@ def load_profile(path: str | Path) -> Profile:
         raise ProfileError(f"invalid profile: {fields}") from None
 
 
-def sync_sources(session: Session, profile: Profile) -> list[Source]:
-    """Make the ``sources`` table match the profile. Removed sources are disabled, not deleted."""
-    wanted = {("ietf_mail", k): None for k in profile.ietf_lists} | {("rss", u): u for u in profile.feed_urls}
+def sync_sources(session: Session, profile: Profile, *, datatracker_base: str | None = None) -> list[Source]:
+    """Make the ``sources`` table match the profile. Removed sources are disabled, not deleted.
+
+    With ``datatracker_base`` (IETF_DATATRACKER on), each working group and each draft prefix also gets a
+    ``datatracker`` source (``group:<wg>`` / ``prefix:<prefix>``); ``extra_lists`` are not WGs and get none.
+    Without it, existing Datatracker sources are disabled."""
+    wanted: dict[tuple[str, str], str | None] = (
+        {("ietf_mail", k): None for k in profile.ietf_lists} | {("rss", u): u for u in profile.feed_urls}
+    )
+    if datatracker_base:
+        from sounding.sources import datatracker as dt
+
+        for wg in profile.ietf.working_groups:
+            wanted[("datatracker", dt.group_key(wg))] = dt.source_url(datatracker_base, dt.group_key(wg))
+        for prefix in dict.fromkeys(dt.normalize_prefix(p) for p in profile.ietf.drafts):
+            if prefix:
+                wanted[("datatracker", dt.prefix_key(prefix))] = dt.source_url(datatracker_base, dt.prefix_key(prefix))
     existing = {(s.kind, s.key): s for s in session.scalars(select(Source))}
     for (kind, key), url in wanted.items():
         src = existing.get((kind, key))

@@ -7,6 +7,16 @@
 {% block content %}
 <h1>{{ c.subject }}</h1>
 <p class="meta">{{ t.mailing_list }}: {{ c.list }} &middot; {{ c.message_count }} {{ t.messages }} &middot; {{ t.first }}: {{ c.first_message_at|dt }} &middot; {{ t.last }}: {{ c.last_message_at|dt }}</p>
+{% if c.process %}
+<section class="process">
+  <h2>{{ t.process }}</h2>
+  <ul>
+  {% for p in c.process %}
+    <li><span class="tag">{{ p.state }}</span> {% if p.url %}{{ link(p.url, p.doc) }}{% else %}<code>{{ p.doc }}</code>{% endif %}{% if p.since %} <span class="meta">({{ t.since.format(d=p.since) }})</span>{% endif %}</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% if c.merged_into %}<p class="banner-soft">{{ t.merged }} <a href="/conversations/{{ c.merged_into }}">{{ t.merged_link }}</a></p>{% endif %}
 
 {% if not c.state %}
@@ -17,6 +27,7 @@
   <p class="status-line">{{ s.status_line }}</p>
   <p class="meta">{{ t.version }} {{ s.version }} &middot; {{ s.created_at|dt }} UTC &middot; {{ t.model }}: {{ s.model }}</p>
   {% if s.changed_since_last %}<p class="changed"><strong>{{ t.changed }}:</strong> {{ s.changed_since_last }}</p>{% endif %}
+  {% if s.process_state %}<p class="meta">{{ t.process_at_version.format(s="[" ~ s.process_state.state ~ "] " ~ s.process_state.doc) }}</p>{% endif %}
 </section>
 
 {% if s.issues %}

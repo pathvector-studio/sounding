@@ -42,6 +42,9 @@ EVENT_KINDS = (
     "ietf.publication",
     "ietf.other_notice",
 )
+# Made from Datatracker snapshots only (sounding.documents): a state change no mail kind covers.
+STATE_CHANGE = "ietf.state_change"
+ALL_EVENT_KINDS = (*EVENT_KINDS, STATE_CHANGE)
 
 
 @dataclass(frozen=True)

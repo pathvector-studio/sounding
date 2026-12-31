@@ -25,12 +25,15 @@ from sounding.ingest import ingest_items
 from sounding.llm import LLMClient, LLMError, build_client
 from sounding.models import Item, JobRun, LlmCall, Source
 from sounding.profile import Profile, load_profile, sync_sources
-from sounding.sources.base import AncestorFetcher, SourceAdapter, SourceError
+from sounding.sources.base import AncestorFetcher, SnapshotAdapter, SourceAdapter, SourceError, SourceSkipped
+from sounding.sources.http import HttpStatusError
 
 log = logging.getLogger(__name__)
 
 WARN_AFTER_FAILURES = 3
-_KIND_ORDER = {"ietf_mail": 0, "rss": 1}
+_KIND_ORDER = {"ietf_mail": 0, "datatracker": 1, "rss": 2}
+# Datatracker answers that mean "busy": the rest of the run's Datatracker sources are skipped (R12).
+_BUSY_STATUSES = {429, 503}
 
 SessionFactory = Callable[[], Session]
 
@@ -45,10 +48,15 @@ class SourceOutcome:
 
 
 def default_adapters(settings: Settings) -> dict[str, SourceAdapter]:
+    from sounding.sources.datatracker import DatatrackerAdapter
     from sounding.sources.ietf_mail import IetfMailAdapter
     from sounding.sources.rss import RssAdapter
 
-    return {"ietf_mail": IetfMailAdapter(settings), "rss": RssAdapter(settings)}
+    adapters: dict[str, Any] = {"ietf_mail": IetfMailAdapter(settings)}
+    if settings.datatracker_enabled:
+        adapters["datatracker"] = DatatrackerAdapter(settings)
+    adapters["rss"] = RssAdapter(settings)
+    return adapters
 
 
 def _finish(
@@ -151,6 +159,88 @@ def _fetch_one(
             )
 
 
+@dataclass
+class _DatatrackerRun:
+    """Per fetch run: once Datatracker said it is busy (429/503), the rest of its sources are skipped (R12)."""
+
+    busy: bool = False
+
+
+def _fetch_snapshot(
+    session_factory: SessionFactory, settings: Settings, adapter: SnapshotAdapter, source_id: int, now: datetime,
+    run: _DatatrackerRun,
+) -> SourceOutcome:
+    """One Datatracker source. The whole snapshot is fetched first; then ``documents``, the events and the
+    ``job_runs`` row are written in one transaction, and a failure writes no document or event (R11)."""
+    from sounding.documents import apply_snapshot
+    from sounding.sources.datatracker import retry_after_until
+
+    started = datetime.now(UTC)
+    with session_factory() as session:
+        source = session.get(Source, source_id)
+        assert source is not None
+        reason = "fetch_contact_not_set" if not settings.fetch_contact_is_set else "rate_limited" if run.busy else None
+        if reason:
+            return _finish(session, source, started=started, status="skipped", last_status="skipped",
+                           counts={"reason": reason}, error=reason)
+        cursor = dict(source.cursor or {})
+        try:
+            snap = adapter.fetch_snapshot(source)
+        except SourceSkipped as exc:
+            return _finish(session, source, started=started, status="skipped", last_status="skipped",
+                           counts={"reason": exc.code}, error=exc.code)
+        except Exception as exc:  # noqa: BLE001 - isolate the source; details by type only
+            session.rollback()
+            code = exc.code if isinstance(exc, SourceError) else type(exc).__name__
+            log.warning("fetch failed for %s %s: %s", source.kind, source.key, code)
+            source = session.get(Source, source_id)
+            assert source is not None
+            if isinstance(exc, HttpStatusError) and exc.status in _BUSY_STATUSES:
+                run.busy = True
+                until = retry_after_until(exc.retry_after, now)
+                if until is not None:
+                    cursor["retry_after"] = until.isoformat()
+                    return _finish(session, source, started=started, status="failed", last_status="failed",
+                                   counts={"rate_limited": True, "retry_after": cursor["retry_after"]}, error=code,
+                                   cursor=cursor, touch_cursor=True)
+                return _finish(session, source, started=started, status="failed", last_status="failed",
+                               counts={"rate_limited": True}, error=code)
+            return _finish(session, source, started=started, status="failed", last_status="failed", counts={}, error=code)
+        try:
+            applied = apply_snapshot(session, source, list(snap.documents), base=settings.ietf_datatracker_base, now=now)
+            counts: dict[str, Any] = {**applied.as_dict(), "requests": snap.requests}
+            if snap.truncated:
+                counts["truncated"] = snap.truncated
+            if snap.notes:
+                counts["notes"] = list(snap.notes)
+            cursor.pop("retry_after", None)
+            return _finish(session, source, started=started, status="ok", last_status="ok", counts=counts,
+                           error=None, cursor=cursor or None, touch_cursor=True)
+        except Exception as exc:  # noqa: BLE001 - type name only
+            session.rollback()
+            code = type(exc).__name__
+            log.warning("storing the snapshot failed for %s %s: %s", source.kind, source.key, code)
+            source = session.get(Source, source_id)
+            assert source is not None
+            return _finish(session, source, started=started, status="failed", last_status="failed", counts={}, error=code)
+
+
+def _datatracker_busy_until(session: Session, now: datetime) -> datetime | None:
+    """The latest Retry-After recorded on any Datatracker source, if still in the future (it is one host)."""
+    latest: datetime | None = None
+    for cursor in session.scalars(select(Source.cursor).where(Source.kind == "datatracker")):
+        raw = (cursor or {}).get("retry_after")
+        if not isinstance(raw, str):
+            continue
+        try:
+            until = datetime.fromisoformat(raw)
+        except ValueError:
+            continue
+        if until.tzinfo is not None and until > now and (latest is None or until > latest):
+            latest = until
+    return latest
+
+
 def run_fetch(
     session_factory: SessionFactory,
     settings: Settings,
@@ -167,9 +257,13 @@ def run_fetch(
     profile = profile if profile is not None else load_profile(settings.profile_path)
     owned = adapters is None
     registry = dict(default_adapters(settings) if adapters is None else adapters)
+    run_now = now or datetime.now(UTC)
     with session_factory() as session:
-        sources = sync_sources(session, profile)
+        sources = sync_sources(
+            session, profile, datatracker_base=settings.ietf_datatracker_base if settings.datatracker_enabled else None
+        )
         session.commit()
+        dt_run = _DatatrackerRun(busy=_datatracker_busy_until(session, run_now) is not None)
         todo = [
             (s.id, s.kind) for s in sources
             if s.enabled and s.kind in registry and (only_source is None or s.key == only_source)
@@ -181,7 +275,11 @@ def run_fetch(
             if stop is not None and stop.is_set():
                 log.info("stop requested; leaving %d source(s) for the next run", len(todo) - len(outcomes))
                 break
-            outcomes.append(_fetch_one(session_factory, settings, registry[kind], source_id, now or datetime.now(UTC)))
+            adapter = registry[kind]
+            if isinstance(adapter, SnapshotAdapter):
+                outcomes.append(_fetch_snapshot(session_factory, settings, adapter, source_id, run_now, dt_run))
+            else:
+                outcomes.append(_fetch_one(session_factory, settings, adapter, source_id, run_now))
     finally:
         if owned:
             for adapter in registry.values():
@@ -297,7 +395,9 @@ def run_summarize(
         if budget_hit:
             budget_skipped.append(cid)
             continue
-        out = summarize_conversation(session_factory, client, cid, language=language, now=now)
+        out = summarize_conversation(
+            session_factory, client, cid, language=language, now=now, process=settings.datatracker_enabled
+        )
         outcomes.append(out)
         call_ids.extend(out.llm_call_ids)
         downgraded += out.downgraded

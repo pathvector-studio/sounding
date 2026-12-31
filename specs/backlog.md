@@ -17,5 +17,5 @@
 | p3-webhook | 受け入れ基準 6 の残り：実 webhook に 1 回だけ届く | `specs/phase3.md` | needs-user | 利用者の `WEBHOOK_URL` が要る |
 | llm-budget | 実モデルで費用と品質を測り `LLM_DAILY_BUDGET_USD` の既定を見直す | — | needs-user | Anthropic のキーが要る |
 | eval-set | 評価セット（決着済みスレッドの「正解の現在地」）とプロンプトの回帰テスト | `specs/eval-set.md` | needs-user | ロードマップ目標 1。spec・要判断 5 件・段 A の仮の決め事 5 点・ケースの正解は 2026-12-31 に承認（推奨の一式）。段 A と段 B の準備は #53。残りは段 B の実モデル実行（利用者のキー、`docs/eval-run.md`） |
-| ext-datatracker | 拡張 1：IETF Datatracker | — | spec | `eval-set` のあと（目標 1「質が固まるまで広げない」） |
+| ext-datatracker | 拡張 1：IETF Datatracker | `specs/ext-datatracker.md` | needs-approval | 2026-12-31 spec 案。要判断は推奨案を仮採用して段 1 を実装（draft PR、未マージ）。段 2（会話に手続き上の位置、`process_state`、選別の点数）も段 1 の上の draft PR で実装（未マージ、選別の重みの実データ確認は残り）。要判断 7 件（取得手段・既定で有効か・頻度・メール通知との重複・`process_state` の持ち方・承認範囲・初回の扱い）。承認後も段 0（API の手動確認）は外部アクセスなので利用者か親 |
 | compose-rebuild | `docker compose up --build` のたびに worker と web が作り直される（同じタグを 2 サービスがビルドし、attestation で ID が変わる）。compose 側で直す | — | done | 2026-12-31 にユーザーの指示で親の委任として実施。`build:` を worker だけに置き、web は同じタグを `pull_policy: never` で使う（`specs/phase4.md` の「install.sh はイメージを 1 回だけビルドする」） |
