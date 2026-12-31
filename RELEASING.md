@@ -95,7 +95,14 @@ Release を公開したタグは動かさない・消さない。誤りは次の
    - ブランチ `main`、ルートディレクトリ `/`
    - ビルドコマンド：`python3 scripts/check-private-info.py`（検査に落ちればデプロイしない）。デプロイコマンド：`npx wrangler deploy`
    - ビルドの監視パス：`site/*` と `wrangler.toml` だけを含める（アプリの変更でサイトを作り直さない）
+   - Settings → Build → Branch control の **Enable Preview Builds** は外す（`main` 以外のブランチをビルドしない）。サイトの確認は手元の `npx wrangler dev` で足り、プレビュー用のホスト（`workers.dev` のプレビュー URL かプレビュー用の独自ドメイン）も用意していない
 3. 確かめる：`curl -sSI https://sounding.pathvector.dev/` が 200、`curl -sSI https://sounding.pathvector.dev/install.sh` が Release の URL へ 302。
+
+**`main` 以外のブランチで「Workers Builds: sounding」が数秒で失敗するとき**：プレビュービルド（Enable Preview Builds）が有効になっている。`main` のビルドは同じ中身で通り（30 秒ほど）、ビルドコマンドは失敗したブランチの浅い clone でも通るので、リポジトリ側の問題ではない。ビルドの記録はダッシュボード（Worker → Builds）にしかない。直し方：
+
+- 推奨：Settings → Build → Branch control で **Enable Preview Builds** を外す。PR に失敗のチェックが付かなくなる。
+- あわせて **Build watch paths** が上の設定（`site/*` と `wrangler.toml` だけ）になっているか確かめる。アプリだけを変える PR でビルドが走っているなら未設定。
+- プレビューが欲しくなったら：Preview command を `npx wrangler preview`（Wrangler 4.135.0 以上）にし、プレビュー用のホスト（`workers.dev` のプレビュー URL かプレビュー用の独自ドメイン）を有効にする。ビルドコマンドは本番と同じ `python3 scripts/check-private-info.py`。
 
 `site/`・`wrangler.toml`・`install.sh` を変える PR のマージは本番公開。毎回メンテナーの承認を取る。
 
