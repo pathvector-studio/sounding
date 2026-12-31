@@ -19,7 +19,7 @@
 
 追うべき一次情報が多すぎる専門職のための、**全部は見せない**ニュース集約です。
 
-1. RSS フィードと **IETF メーリングリスト**を集める（Datatracker の文書状態は次の拡張の予定、[specs/roadmap.md](specs/roadmap.md)）
+1. RSS フィードと **IETF メーリングリスト**、追跡中の WG と draft の **Datatracker 上の状態**を集める
 2. 利用者の **興味プロファイル**（WG 名・draft 名・キーワード・情報源）で選別する
 3. LLM でスレッドごとに **「議論の現在地」** を要約する
    - 何が争点か
@@ -101,6 +101,7 @@ worker は起動直後に 1 回取得し、その後は `FETCH_INTERVAL_MINUTES`
 
 - `FETCH_CONTACT` は、IETF の匿名 IMAP のパスワードと、RSS 取得時の User-Agent に入ります（IETF の案内どおり）。
 - フィードの URL は指定されたとおりに取得します。記事のページはたどらないので、robots.txt は参照しません。
+- **IETF Datatracker**：プロファイルの `ietf.working_groups` の各 WG と `ietf.drafts` の各前方一致について、Datatracker の読み取り API（認証なし、`IETF_DATATRACKER_BASE`）から draft の版数・題名・状態だけを取得ごとに読みます（要旨や人の情報は取りません）。リクエストは 1 回の取得でおおむね「WG と前方一致の数＋1」本です。前回との差（改版・WG / IESG の状態の変化）がダイジェストの「手続きの更新」に載り、同じ出来事の通知メールとは 1 行にまとまります。追跡を始めた最初の取得では記録だけで、何も載りません。`draft-ietf-` のような短すぎる前方一致は取得しません。止めるときは `.env` に `IETF_DATATRACKER=off`。429 / 503 が返ったらその回の残りは取りに行かず、`Retry-After` の時刻まで待ちます。
 
 `FETCH_CONTACT` などを `.env` にあとから書いたときは、`docker compose up -d` で worker を作り直します（`restart` では `.env` を読み直しません）。`config/profile.yaml` だけを変えたときは `docker compose restart sounding-worker` で足ります。
 

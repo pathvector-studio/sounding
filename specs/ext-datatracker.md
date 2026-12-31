@@ -1,6 +1,6 @@
 # 拡張 1：IETF Datatracker（ext-datatracker）
 
-> 状態: **案**（2026-12-31）。承認待ち（下の「要判断」1〜7）。`docs/DESIGN.md` 1.2・1.4・2.2・3.1・3.2・3.4・8 章の「Datatracker」と、`specs/roadmap.md` の拡張 1 を具体化する。前提は段 1〜3（`specs/phase1.md`〜`specs/phase3.md`）と評価セット（`specs/eval-set.md`。要判断 5 (a) のとおり段 B の実モデル実行が済んだので着手する）。バックログの `ext-datatracker`。
+> 状態: **案**（2026-12-31）。要判断 1〜7 は推奨案を仮採用して段 1 を実装した（draft PR。採用の理由は「要判断」の末尾の「採用（2026-12-31）」、実装で決めた細部は「実装メモ（段 1）」）。段 0（API の手動確認）と受け入れ基準 8 は未実施で、利用者の承認を待つ。`docs/DESIGN.md` 1.2・1.4・2.2・3.1・3.2・3.4・8 章の「Datatracker」と、`specs/roadmap.md` の拡張 1 を具体化する。前提は段 1〜3（`specs/phase1.md`〜`specs/phase3.md`）と評価セット（`specs/eval-set.md`。要判断 5 (a) のとおり段 B の実モデル実行が済んだので着手する）。バックログの `ext-datatracker`。
 
 ## 目的
 ML の議論だけでは「合意がどこまで進んだか」を LLM の読み取りに頼ることになる（`docs/DESIGN.md` 1.2）。Datatracker には draft の改版・WG 採択・WG Last Call・IESG 評価・RFC 公開といった**客観的な手続き上の位置**がある。これを取り込み、
@@ -44,17 +44,17 @@ ML の議論だけでは「合意がどこまで進んだか」を LLM の読み
 ## 要件
 
 ### 取得
-- [ ] R1: **情報源の種類 `datatracker`** を足す。`sources` の行は**追跡の単位ごと**に作る：`key` は `group:<wg>`（`ietf.working_groups` の各 WG）と `prefix:<draft の前方一致>`（`ietf.drafts` の各項目）。`url` は Datatracker 上の WG・検索のページ。プロファイルから消えたら `enabled=false`（段 1 と同じ。データは消さない）。`ietf.extra_lists` は WG ではないので Datatracker の対象にしない。
-- [ ] R2: **`DatatrackerAdapter`**（`sources/datatracker.py`）は 1 回の取得で、そのソースの追跡対象の文書（WG の現役の draft、または前方一致の draft）の**現在の状態の一覧**を返す（要判断 1 (a)）。リクエストは WG または前方一致ごとに 1 本（ページ送りを含めて上限 `DATATRACKER_MAX_PAGES`、既定 5）。状態の表示名の対応表は 1 回の実行で 1 度だけ引いてメモリに持つ。
+- [x] R1: **情報源の種類 `datatracker`** を足す。`sources` の行は**追跡の単位ごと**に作る：`key` は `group:<wg>`（`ietf.working_groups` の各 WG）と `prefix:<draft の前方一致>`（`ietf.drafts` の各項目）。`url` は Datatracker 上の WG・検索のページ。プロファイルから消えたら `enabled=false`（段 1 と同じ。データは消さない）。`ietf.extra_lists` は WG ではないので Datatracker の対象にしない。
+- [x] R2: **`DatatrackerAdapter`**（`sources/datatracker.py`）は 1 回の取得で、そのソースの追跡対象の文書（WG の現役の draft、または前方一致の draft）の**現在の状態の一覧**を返す（要判断 1 (a)）。リクエストは WG または前方一致ごとに 1 本（ページ送りを含めて上限 `DATATRACKER_MAX_PAGES`、既定 5）。状態の表示名の対応表は 1 回の実行で 1 度だけ引いてメモリに持つ。
   - 取得するのは文書名・版数・題名・WG・ストリーム・状態（種類ごとの slug と表示名）・RFC 番号（あれば）・置き換え先（あれば）・最終更新時刻だけ。**要旨（abstract）・著者・人の情報は取らない**。
   - `User-Agent`・タイムアウト・リダイレクトと応答の大きさの上限・URL の検査は RSS のアダプタと同じもの（共通部分を関数に切り出す）。
   - `FETCH_CONTACT` が未設定なら IETF ML と同じく `skipped`（`fetch_contact_not_set`）。`IETF_DATATRACKER=off`（要判断 2）なら Datatracker のソースは作らない（既存の行は `enabled=false`）。
-- [ ] R3: **前方一致の検証**。`ietf.drafts` の項目は `draft-` で始まり、`draft-` の後に少なくとも 2 つの区切り（例 `draft-ietf-sidrops-`）があるものだけを Datatracker の対象にする。短すぎる前方一致（`draft-`、`draft-ietf-`）は取得せず、そのソースを `skipped`（`prefix_too_broad`）にする（ML の選別には従来どおり使う）。1 ソースの文書数の上限は `DATATRACKER_MAX_DOCS_PER_SOURCE`（既定 200）。超えた分は `counts.truncated` に数を残す。
-- [ ] R4: **取得の頻度**は要判断 3 に従う。推奨 (a) なら既存の `fetch` ジョブ（毎時）の中で、IETF ML → Datatracker → RSS の順に回す。
+- [x] R3: **前方一致の検証**。`ietf.drafts` の項目は `draft-` で始まり、`draft-` の後に少なくとも 2 つの区切り（例 `draft-ietf-sidrops-`）があるものだけを Datatracker の対象にする。短すぎる前方一致（`draft-`、`draft-ietf-`）は取得せず、そのソースを `skipped`（`prefix_too_broad`）にする（ML の選別には従来どおり使う）。1 ソースの文書数の上限は `DATATRACKER_MAX_DOCS_PER_SOURCE`（既定 200）。超えた分は `counts.truncated` に数を残す。
+- [x] R4: **取得の頻度**は要判断 3 に従う。推奨 (a) なら既存の `fetch` ジョブ（毎時）の中で、IETF ML → Datatracker → RSS の順に回す。
 
 ### スナップショットと差分（共有の層）
-- [ ] R5: **`documents` テーブル**（共有の層。利用者の列なし）に文書ごとの最新のスナップショットを持つ：`name`（版数なし、一意）、`rev`、`title`、`group_acronym`、`stream`、`states`（jsonb：状態の種類 → `{slug, name}`）、`rfc_number`、`replaced_by`、`dt_updated_at`（Datatracker の最終更新時刻）、`first_seen_at`、`last_seen_at`、`updated_at`。複数のソース（WG と前方一致）から同じ文書が来ても 1 行。
-- [ ] R6: **差分からイベントを作る**。取得したスナップショットを `documents` と比べ、変わったものごとに `events` を 1 行作る（`source_id` は取得したソース、`item_id`・`conversation_id` は NULL、`ref` は版数つきの文書名、`data` に `origin: "datatracker"`・状態の種類・前と後の slug と表示名・URL）。種類の対応：
+- [x] R5: **`documents` テーブル**（共有の層。利用者の列なし）に文書ごとの最新のスナップショットを持つ：`name`（版数なし、一意）、`rev`、`title`、`group_acronym`、`stream`、`states`（jsonb：状態の種類 → `{slug, name}`）、`rfc_number`、`replaced_by`、`dt_updated_at`（Datatracker の最終更新時刻）、`first_seen_at`、`last_seen_at`、`updated_at`。複数のソース（WG と前方一致）から同じ文書が来ても 1 行。
+- [x] R6: **差分からイベントを作る**。取得したスナップショットを `documents` と比べ、変わったものごとに `events` を 1 行作る（`source_id` は取得したソース、`item_id`・`conversation_id` は NULL、`ref` は版数つきの文書名、`data` に `origin: "datatracker"`・状態の種類・前と後の slug と表示名・URL）。種類の対応：
 
   | 変化 | `events.kind` |
   |---|---|
@@ -65,26 +65,26 @@ ML の議論だけでは「合意がどこまで進んだか」を LLM の読み
   | 上以外の状態の変化（WG 文書になった、IESG に提出、AD 評価、RFC Editor のキュー、期限切れ、置き換え、など） | `ietf.state_change`（新規。ラベル「手続きの状態の変化」） |
 
   既存の種類を使うのは、メールの通知と同じ出来事を同じ種類で数え、ダイジェストで束ねられるようにするため（R9）。
-- [ ] R7: **初回の扱い**は要判断 7 に従う。推奨 (a) なら、`documents` にまだない文書は行を作るだけで**イベントを作らない**（追跡を始めた日に全文書の「WG 文書になった」が並ばないように）。
-- [ ] R8: **重複排除**。`events` に `dedupe_key`（NULL 可）と、それに対する一意制約を足す。Datatracker のイベントの鍵は `dt:<文書名>:<状態の種類>:<後の slug>:<dt_updated_at>`（版数は `dt:<文書名>:rev:<版数>`）。同じ文書が WG と前方一致の 2 つのソースから来ても、同じ取得を 2 回しても、イベントは 1 つ。メールのイベントは従来どおり `dedupe_key` NULL（`unique(item_id, kind)` で防ぐ）。
+- [x] R7: **初回の扱い**は要判断 7 に従う。推奨 (a) なら、`documents` にまだない文書は行を作るだけで**イベントを作らない**（追跡を始めた日に全文書の「WG 文書になった」が並ばないように）。
+- [x] R8: **重複排除**。`events` に `dedupe_key`（NULL 可）と、それに対する一意制約を足す。Datatracker のイベントの鍵は `dt:<文書名>:<状態の種類>:<後の slug>:<dt_updated_at>`（版数は `dt:<文書名>:rev:<版数>`）。同じ文書が WG と前方一致の 2 つのソースから来ても、同じ取得を 2 回しても、イベントは 1 つ。メールのイベントは従来どおり `dedupe_key` NULL（`unique(item_id, kind)` で防ぐ）。
 
 ### 表示
-- [ ] R9: **ダイジェストの「手続きの更新」**（`digest.py` の `_events`）：
+- [x] R9: **ダイジェストの「手続きの更新」**（`digest.py` の `_events`）：
   - item のないイベントも載せる。Datatracker のイベントの題名は「文書名：前 → 後」（例 `draft-example-foo: WG Document → In WG Last Call`）、URL は Datatracker の文書のページ（`<IETF_DATATRACKER_BASE>/doc/<name>/`）。
   - 追跡の判定に「`data.group` が追跡中の WG」を足す（Datatracker のソースの `key` はリスト名ではないため）。
   - **メールの通知との重複**は要判断 4 に従う。推奨 (a) なら、同じ文書（版数を除いた名前）・同じ種類・発生日の差が 1 日以内のメールのイベントと Datatracker のイベントは 1 行にまとめ、Datatracker の方を見せる（メールのアーカイブへのリンクは添える）。
   - 表示のラベルに `ietf.state_change` を足す（ja・en）。
-- [ ] R10: **状態のページと CLI**：`sources`・`status`・Web UI の状態のページに Datatracker のソースが出る（既存の表がソースの種類を問わないことを確かめる）。`status` に `documents` の数を足す。
+- [x] R10: **状態のページと CLI**：`sources`・`status`・Web UI の状態のページに Datatracker のソースが出る（既存の表がソースの種類を問わないことを確かめる）。`status` に `documents` の数を足す。
 
 ### 失敗時の振る舞い
-- [ ] R11: 1 ソースの失敗はほかを止めない（段 1 と同じ）。失敗したソースの `documents` とイベントは**一切書かない**（ソース単位のトランザクション。途中までのスナップショットで差分を作ると、まだ取っていない文書が「消えた」ように見えるため）。エラーは決めた短い符号だけ（`http_<status>`、`timeout`、`unexpected_response`、`too_large`、`too_many_pages`）。応答の本文はログにも DB にも入れない。
-- [ ] R12: **429 と 503**（混雑）を受けたら、その実行の残りの Datatracker のソースはすべて `skipped`（`rate_limited`）にして次の定時まで待つ（同じホストなので続けて叩かない）。その場での再試行はしない。`Retry-After` があれば、その時刻までは次の定時でも Datatracker を取りに行かない（`sources.cursor` に持つ）。
-- [ ] R13: **応答の形が想定と違う**（必要な項目がない、型が違う）ときは `unexpected_response` で失敗させ、推測で埋めない。知らない状態の slug は失敗にせず、slug をそのまま表示名にして記録する。
-- [ ] R14: Datatracker が落ちていても、ML・RSS の取得、要約、ダイジェストはふだんどおり動く。3 回連続の失敗は既存の警告と、ダイジェストの健康状態（期間内に失敗したジョブ）に出る。
+- [x] R11: 1 ソースの失敗はほかを止めない（段 1 と同じ）。失敗したソースの `documents` とイベントは**一切書かない**（ソース単位のトランザクション。途中までのスナップショットで差分を作ると、まだ取っていない文書が「消えた」ように見えるため）。エラーは決めた短い符号だけ（`http_<status>`、`timeout`、`unexpected_response`、`too_large`、`too_many_pages`）。応答の本文はログにも DB にも入れない。
+- [x] R12: **429 と 503**（混雑）を受けたら、その実行の残りの Datatracker のソースはすべて `skipped`（`rate_limited`）にして次の定時まで待つ（同じホストなので続けて叩かない）。その場での再試行はしない。`Retry-After` があれば、その時刻までは次の定時でも Datatracker を取りに行かない（`sources.cursor` に持つ）。
+- [x] R13: **応答の形が想定と違う**（必要な項目がない、型が違う）ときは `unexpected_response` で失敗させ、推測で埋めない。知らない状態の slug は失敗にせず、slug をそのまま表示名にして記録する。
+- [x] R14: Datatracker が落ちていても、ML・RSS の取得、要約、ダイジェストはふだんどおり動く。3 回連続の失敗は既存の警告と、ダイジェストの健康状態（期間内に失敗したジョブ）に出る。
 
 ### 安全と個人情報
-- [ ] R15: Datatracker から**人の情報（名前・メールアドレス）を取らない・保存しない**。全テーブルの検索でアドレスの形が出ないことをテストする（段 1 と同じ方法）。
-- [ ] R16: `documents` は本文ではなく手続きのメタデータなので `CONTENT_RETENTION_DAYS` の対象にしない（題名と状態だけを持つ）。
+- [x] R15: Datatracker から**人の情報（名前・メールアドレス）を取らない・保存しない**。全テーブルの検索でアドレスの形が出ないことをテストする（段 1 と同じ方法）。
+- [x] R16: `documents` は本文ではなく手続きのメタデータなので `CONTENT_RETENTION_DAYS` の対象にしない（題名と状態だけを持つ）。
 
 ## 既存の会話モデルへの写像
 `docs/DESIGN.md` 1.4 は拡張 1 の「現在地」の単位を draft としている。この spec では次のように写す。
@@ -162,3 +162,29 @@ ML の議論だけでは「合意がどこまで進んだか」を LLM の読み
 7. **初回（追跡を始めたとき）の扱い**
    - (a) スナップショットだけを作り、イベントは作らない（推奨。追跡の開始やプロファイルの変更のたびに「手続きの更新」が全文書で埋まるのを防ぐ）。
    - (b) 文書の最終更新が直近 N 日（例 7 日）以内のものだけイベントを作る。始めた日の状況が少し分かるが、前の状態が分からないので「前 → 後」の「前」が空になる。
+
+### 採用（2026-12-31、段 1 の実装のため推奨案を仮採用。利用者の承認で確定）
+| 要判断 | 採用 | 理由 |
+|---|---|---|
+| 1 取得の手段 | (a) 読み取り API のスナップショットの差分 | リクエストが WG・前方一致の数に比例して少ない。状態の slug で判定でき、件名の規則より正確。差分なので `dedupe_key` による重複排除が素直。履歴（b）は段 3 で要るときに足せる |
+| 2 既定で有効か | (a) プロファイルに WG・draft があれば追う。`IETF_DATATRACKER=off` で止める | `docs/DESIGN.md` 2.1 の説明（WG を書くと ML と Datatracker の両方を追う）と一致し、書き忘れで拡張が効かない事故がない。取得先が 1 つ増えることは README と CHANGELOG に書いた |
+| 3 取得の頻度 | (a) 既存の `fetch` ジョブ（毎時）の中で ML → Datatracker → RSS の順 | 1 回のリクエストは「WG と前方一致の数＋状態の表 1 本」で少なく、設定を増やさない。混雑の応答（429・503）では残りを止め `Retry-After` まで待つので、間引き（b）がなくても控えめにできる |
+| 4 メールの通知との重複 | (a) 両方を `events` に残し、ダイジェストで束ねる | 取り込みの層を情報源ごとに正直に保ち、束ねは表示の層だけでやる。Datatracker が落ちた日もメールの通知で載る |
+| 5 `process_state` | (a)（段 2 で実装） | 表示は常に最新、版の履歴からその時点の状態も辿れる。段 1 では触らない |
+| 6 承認の範囲 | (a) 段 0〜2 | プロンプトと評価セットを変える段 3 は、段 2 の結果を見てから別の spec にする（ロードマップ目標 1） |
+| 7 初回 | (a) スナップショットだけ、イベントなし | 追跡の開始やプロファイルの変更のたびに「手続きの更新」が全文書で埋まるのを防ぐ |
+
+## 実装メモ（段 1）
+段 0 の手動確認の前に、上の「未確認の前提」の形（Tastypie 形式の `/api/v1/`）を仮定して実装した。テストは `httpx.MockTransport` の合成の応答だけ。段 0 で形が違えば、`sources/datatracker.py` の解釈だけを直す（`documents`・差分・ダイジェストは形に依存しない）。
+
+- **リクエスト**：状態の表 `/api/v1/doc/state/?format=json&limit=1000` をアダプタ 1 つにつき 1 回（worker は取得のたびにアダプタを作るので、取得 1 回に 1 回）。文書は `/api/v1/doc/document/?format=json&type=draft&order_by=-time&limit=<min(100, 上限)>` に `group__acronym=<wg>` か `name__startswith=<前方一致>`。新しい順に取るので、`DATATRACKER_MAX_DOCS_PER_SOURCE` で切るのは最も長く動いていない文書。`meta.next` は同じホストのときだけたどる（違えば `unexpected_response`）。
+- **状態**：文書の `states` の各 URI を状態の表で `{種類: {slug, name}}` にする。表にない URI は記録せず `counts.notes` に `unknown_states:N` を残す（失敗にしない）。名前が空の状態は slug を表示名にする（R13）。
+- **時刻**：`time` にタイムゾーンがなければ UTC とみなす（段 0 で確かめる）。イベントの `occurred_at` は文書の最終更新時刻（未来なら取得時刻）。
+- **WG**：WG のソースから来た文書は `group_acronym` をその WG にする。前方一致のソースだけから来た文書は WG を知らないので NULL のまま、あとで WG のソースから来れば埋める（前方一致のソースが WG を消すことはない）。
+- **置き換え先**（`replaced_by`）：文書の資源に含まれない前提なので段 1 では取らず NULL。置き換えは文書の状態 `repl` の変化（`ietf.state_change`）として載る。
+- **種類の対応**：`draft-stream-ietf` の `c-adopt` → 採択の呼びかけ、`wg-lc` と `draft-iesg` の `lc` → Last Call、`draft-iesg` の `approved`・`ann`・`pub` と `draft` の `rfc` → 公開・承認、ほかは `ietf.state_change`。1 回の比較で複数の状態が同じ種類（`ietf.state_change` 以外）に当たるときは 1 つだけ作る（例：IESG の承認と RFC 化が同時に見えたときの公開・承認）。
+- **束ね**（要判断 4 (a)）：同じ文書（版数を除いた名前）・同じ種類・発生時刻の差が 1 日以内のメールのイベントと Datatracker のイベントを 1 行にし、Datatracker の行に `mail_url`（通知メールのアーカイブ）を添える。ダイジェストの「一覧」（`list`）は `datatracker`。
+- **失敗**：符号は既存の `http_<status>`・`timeout`・`unexpected_response`・`too_many_pages` と、RSS と共通の `response_too_large`（spec の `too_large` の代わり）・`connection_error`。取得をすべて終えてから同じトランザクションで `documents`・イベント・`job_runs` を書くので、途中のページで失敗したソースは何も書かない。
+- **混雑**：429・503 を受けたソースは `failed`（`http_429` など）、その回の残りの Datatracker のソースは `skipped`（`rate_limited`）。`Retry-After`（秒か HTTP 日付、上限 7 日）があればそのソースの `cursor.retry_after` に持ち、その時刻まではすべての Datatracker のソースを取りに行かない。なければその回だけ止める。成功したら消す。
+- **状態のページ**：既存の情報源の表は種類を問わないので、Datatracker のソースもそのまま出る。`status` に `documents (Datatracker): N` を足した。
+- 未実施：段 0（手動の確認）と受け入れ基準 8（実 Datatracker から 1 回取得）。どちらも外部アクセスなので利用者か、承認を受けた親が行う。

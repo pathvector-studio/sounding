@@ -146,7 +146,8 @@ def render_digest_html(body: dict[str, Any], language: str) -> str:
         for ev in body["events"]:
             ref = f" {ev['ref']}" if ev.get("ref") else ""
             label = f"{labels.get(ev['kind'], ev['kind'])}{ref}: {ev['title']}"
-            out.append(f"<li>{_a(ev.get('url'), label)} <small>({e(_when(ev['occurred_at']))})</small></li>")
+            mail = f" <small>{_a(ev['mail_url'], t['mail'])}</small>" if clean_url(ev.get("mail_url")) else ""
+            out.append(f"<li>{_a(ev.get('url'), label)} <small>({e(_when(ev['occurred_at']))})</small>{mail}</li>")
         out.append("</ul>")
     if body.get("items"):
         out.append(f"<h2>{e(t['items'])}</h2><ul>")

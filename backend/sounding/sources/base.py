@@ -22,6 +22,10 @@ class SourceError(Exception):
         self.code = code
 
 
+class SourceSkipped(SourceError):
+    """The source is deliberately not fetched this time (``code`` is the reason, e.g. "prefix_too_broad")."""
+
+
 @dataclass(frozen=True)
 class ConversationHints:
     """Thread-linking headers, each Message-ID normalized with ``conversations.normalize_msgid``."""
@@ -64,6 +68,17 @@ class SourceAdapter(Protocol):
     kind: ClassVar[str]
 
     def fetch(self, source: Source, cursor: dict[str, Any] | None) -> FetchResult: ...
+
+
+@runtime_checkable
+class SnapshotAdapter(Protocol):
+    """A source that reports the current state of documents instead of new items (Datatracker).
+
+    The job compares the snapshot with ``documents`` and turns the differences into events."""
+
+    kind: ClassVar[str]
+
+    def fetch_snapshot(self, source: Source) -> Any: ...
 
 
 @runtime_checkable
