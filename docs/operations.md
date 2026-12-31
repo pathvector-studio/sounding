@@ -28,7 +28,10 @@ docker compose ps --format '{{.Service}} {{.Status}}'                 # 3 つと
 curl -fsS http://127.0.0.1:<port>/readyz                              # ok
 docker compose exec sounding-worker python -m sounding status         # 下の「見るところ」
 docker compose logs --since 24h sounding-worker sounding-web 2>&1 | grep -E "WARNING|ERROR"
+ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新のスナップショット（BACKUP_DIR に置き換える）
 ```
+
+最新のスナップショットの名前は取った時刻（UTC）。定期バックアップ（README「定期バックアップ」）が止まっても何も知らせないので、ここで日付が昨日か今日であることを見る。古ければ cron のログ（README の例では `/mnt/nas/sounding.log`）の末尾に `✗` の行があるか、`BACKUP_DIR` のディスクがつながっているかを見る。
 
 `status` で見るところ：
 - `recent job_runs` に `failed` がないか。`fetch` が定期的に（`FETCH_INTERVAL_MINUTES` ごと）並んでいるか。
@@ -60,6 +63,7 @@ docker compose logs --since 24h sounding-worker sounding-web 2>&1 | grep -E "WAR
 | `ERROR sounding.worker: job <name>: profile error: ...` / `digest job not registered: ...` | `config/profile.yaml` が不正 | プロファイルを直して `docker compose restart sounding-worker` |
 | `WARNING sounding.web: readyz: database not readable (<型名>)` | web が DB を読めなくなった（状態が変わったときに 1 回だけ出る） | 5 章。戻ると `INFO ... readyz: database readable again` |
 | `WARNING sounding.worker: WEB_DB_PASSWORD is not set ...` | web の DB ロールにパスワードがない。web は起動できない | `.env` の `WEB_DB_PASSWORD` |
+| worker の起動直後のトレースバックに `alembic` と `Can't locate revision identified by '<版>'` | DB が、この版の知らない（新しい版の）migration まで進んでいる。worker は起動できず再起動を繰り返し、web も起動しない | 5 章の 6 |
 
 ## 4. 配信の失敗
 
@@ -88,7 +92,11 @@ docker compose exec sounding-worker python -m sounding deliver --digest <id> --c
 3. **web**：`curl -fsS http://127.0.0.1:<port>/healthz` が `ok` で `/readyz` が `not ready` なら、web は動いていて DB を読めない（2 に戻る）。両方だめなら web のプロセス（1）。外から開けないだけなら公開のしかた（README「公開のしかた」、サイドカーのログ）。
 4. **worker のジョブ**：`status` の `recent job_runs` で `failed` のジョブとエラー。取得なら `python -m sounding sources`、要約なら `llm today` と `last summarize`（`config_error` はキーとプロバイダ、`all_failed` は LLM 側）。手で 1 回まわして確かめる：`fetch --once`、`summarize --once`、`digest --once --no-deliver`（AGENTS.md の起動手順と同じ）。
 5. **配信**：4 章。
-6. **版**：報告するときは `docker compose exec sounding-worker cat /app/VERSION` と、該当するログの行（秘密が出ないことは確認済みだが、貼る前に自分でも見る）。
+6. **更新・復元のすぐあと**：worker が `unhealthy` のまま・`Restarting` を繰り返すなら、`docker compose logs --tail 50 sounding-worker` で migration のエラーを見る。
+   - `Can't locate revision`：DB がこの版より新しい。新しい版で動かしていた DB に古い版を入れた（ダウングレードの順番違い）か、新しい版のスナップショットを戻した。新しい版に入れ直す（`SOUNDING_REF=<新しいタグ> ./install.sh`）か、README「前の版に戻す」の順でやり直す（今の版の `restore.sh` は、知らない migration のスナップショットを触る前に断る）。
+   - migration そのものが失敗した（`sqlalchemy` のエラー）：DB は更新前の状態のまま残る（migration はまとめて 1 つのトランザクションで流すので、途中で失敗すると全部巻き戻る）。更新前のスナップショットがあれば README「前の版に戻す」で戻し、ログの行と版を添えて issue に報告する。
+   - `restore.sh --yes` が最後に `did not become healthy` で止まった：データは戻っている（行数は確かめ済み）。原因は上の 2 つか 1〜3 と同じ。
+7. **版**：報告するときは `docker compose exec sounding-worker cat /app/VERSION` と、該当するログの行（秘密が出ないことは確認済みだが、貼る前に自分でも見る）。
 
 ## 6. 確かめたこと（2026-12-31）
 
@@ -98,5 +106,7 @@ docker compose exec sounding-worker python -m sounding deliver --digest <id> --c
 - webhook を閉じたローカルのポートに向けた：毎分のダイジェストで `WARNING sounding.deliver: digest 2: webhook delivery failed (connect_error), attempts=1`、次の実行で再送して `attempts=2`。`status` は `delivery webhook: failed digest=2 attempts=2 ... error=connect_error`。`digest` ジョブそのものは `ok`（配信の失敗でダイジェストは止めない）。
 - フィードを消した：`WARNING sounding.jobs: fetch failed for rss ...: connection_error`、`job_runs` に `fetch failed error=connection_error`、その期間のダイジェストの健康状態に `job_failed`。
 - DB を止めた：`/healthz` 200、`/readyz` 503、`/status` 500。web は `WARNING sounding.web: readyz: database not readable (OperationalError)` を 1 回、worker は毎分 `ERROR sounding.worker: job digest failed`。約 2 分で web・worker とも `unhealthy`。DB を起動すると 45 秒以内に両方 `healthy`、web は `readyz: database readable again`、worker は次のダイジェストを普通に作った。
+
+更新・復元・前の版に戻すことの確認は `scripts/drill-restore-upgrade.sh`（[restore-upgrade-drill.md](restore-upgrade-drill.md)）。
 
 まだ確かめていないこと：実際の Discord / Slack・SMTP への配信の失敗（`docs/manual-checks.md`）、IETF の IMAP の取得失敗の実物、ディスクがいっぱいになったときの挙動、長期間動かしたときのログのローテーション。
