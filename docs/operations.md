@@ -74,6 +74,7 @@ ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新�
 
 - `not_configured`：チャネルを有効にしたが値が空か `change-me`。`.env` を直して `docker compose up -d`（worker を作り直す）。
 - `connect_error` / `timeout`：受け手に届かない。URL のホスト、外への接続（`sounding-egress`）を確かめる。
+- `tls_error`：受け手の HTTPS の証明書を信頼できない（自己署名・社内 CA・期限切れ・URL のホスト名と違う）。何も送っていない。同じ実行の中では送り直さない（次の実行で 1 回だけ再送）。受け手の証明書を直すか、URL を証明書の名前に合わせる。社内 CA を信頼させるなら worker の環境に `SSL_CERT_FILE=<コンテナの中の CA の PEM のパス>` を渡す（ファイルは compose の override でマウントする。そのファイルだけが信頼の起点になり、公開の CA は信頼しなくなる）。
 - `http_4xx`：URL が無効（webhook を消した、トークンが違う）。`http_3xx` はリダイレクト（追わない）。
 - `http_5xx`：受け手の障害。次の実行で 1 回だけ自動で再送する（`502`〜`504` と `http_429`、`connect_error` は、その前に同じ実行の中でも 1 回送り直している）。
 - `in_progress`（手動の `deliver` の結果）：別のプロセスがいまそのチャネルを送っている。何も送っていない。終わってから `status` を見る。
