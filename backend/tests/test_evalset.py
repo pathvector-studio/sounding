@@ -797,15 +797,87 @@ def test_cli_run_crash_with_out_writes_there_and_exits_2(session, monkeypatch, t
     assert [c["not_run"] for c in record["cases"]] == [None, "failed:crashed", "crashed", "crashed"]
 
 
-@pytest.mark.parametrize("error", ["http_500", "rate_limited"])
-def test_no_measurement_stop_is_none_for_other_failures(session, error):
+def test_no_measurement_stop_is_none_for_other_failures(session):
     from sounding.llm import LLMError
 
     sf = get_session_factory()
-    _, client = fake_client(sf, LLMError(error))
+    _, client = fake_client(sf, LLMError("http_500"))
     record = ev.run_cases(sf, client, [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]])
-    assert record["cases"][0]["not_run"] == f"failed:{error}"  # http_500 goes on; rate_limited stops but measures
+    # http_500 is a result of the case: the run goes on and measures it
+    assert [c["not_run"] for c in record["cases"]] == ["failed:http_500", "failed:http_500"]
     assert ev.no_measurement_stop(record) is None
+
+
+def test_a_rate_limit_stop_is_a_partial_run(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    script = _good_then(PARTIAL, 2, LLMError("rate_limited"))
+    _, client = fake_client(sf, script)
+    record = ev.run_cases(sf, client, PARTIAL)
+    assert [c["not_run"] for c in record["cases"]] == [None, None, "failed:rate_limited", "rate_limited"]
+    code, msg = ev.no_measurement_stop(record)
+    assert code == "rate_limited" and "update-open-to-agreed" in msg
+    assert "2 of 4 case(s) finished" in msg and "baseline" in msg and "--pause-seconds" in msg
+
+
+def test_a_budget_stop_is_a_partial_run(session):
+    sf = get_session_factory()
+    _, client = fake_client(sf, Responder(PARTIAL, ev.fixture_outputs("good")))
+    record = ev.run_cases(sf, client, PARTIAL, budget_usd=Decimal("0.000001"))
+    assert [c["not_run"] for c in record["cases"]] == [None, "budget", "budget", "budget"]
+    code, msg = ev.no_measurement_stop(record)
+    assert code == "budget" and "wglc-chair-consensus" in msg  # the first case left out
+    assert "1 of 4 case(s) finished" in msg and "baseline" in msg and "--budget-usd" in msg
+    # the per-call check inside LLMClient (a later call of a started case) counts as the same stop
+    record["cases"][1]["not_run"] = "skipped:budget_exceeded"
+    assert ev.no_measurement_stop(record)[0] == "budget"
+
+
+@pytest.mark.parametrize("stop", ["budget", "rate_limited"])
+def test_cli_run_stopped_part_way_never_overwrites_the_record_in_eval_runs(session, monkeypatch, tmp_path, capsys,
+                                                                           stop):
+    """A budget or rate-limit stop leaves a complete record at eval/runs/<version>/<model>.json as it was."""
+    import tempfile
+
+    from sounding.llm import LLMError
+
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(ev, "RUNS_DIR", tmp_path / "runs")
+    complete = ev._record_path(st.STATE_PROMPT_VERSION, "claude-opus-5-5")
+    complete.parent.mkdir(parents=True)
+    before = json.dumps(fixture_record(), sort_keys=True)
+    complete.write_text(before, encoding="utf-8")
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    if stop == "budget":
+        fake = FakeProvider(Responder(PARTIAL, ev.fixture_outputs("good")))
+        argv = ["run", "--budget-usd", "0.000001"]
+    else:
+        fake = FakeProvider(_good_then(PARTIAL, 2, LLMError("rate_limited")))
+        argv = ["run"]
+    assert ev.cmd_run(ev.build_parser().parse_args(argv), provider=fake) == 2
+    captured = capsys.readouterr()
+    assert complete.read_text(encoding="utf-8") == before  # the complete record is untouched
+    assert sorted(p.name for p in complete.parent.iterdir()) == [complete.name]
+    path = tmp_path / "tmp" / f"sounding-eval-{stop}-claude-opus-5-5.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert ev.no_measurement_stop(record)[0] == stop and str(path) in captured.out
+    assert "not a measurement" in captured.err and "baseline" in captured.err
+    assert "for reading only" not in captured.out  # not a measurement: not diffed against the complete record
+
+
+def test_cli_run_stopped_at_the_budget_with_out_writes_there(session, monkeypatch, tmp_path, capsys):
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    fake = FakeProvider(Responder(PARTIAL, ev.fixture_outputs("good")))
+    out = tmp_path / "r.json"
+    assert ev.cmd_run(ev.build_parser().parse_args(["run", "--out", str(out), "--budget-usd", "0.000001"]),
+                      provider=fake) == 2
+    assert "STOPPED at --budget-usd on case wglc-chair-consensus" in capsys.readouterr().err
+    assert [c["not_run"] for c in json.loads(out.read_text(encoding="utf-8"))["cases"]] == [None, "budget", "budget",
+                                                                                         "budget"]
 
 
 def test_runner_pauses_between_cases(session):
