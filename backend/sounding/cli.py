@@ -104,6 +104,7 @@ def format_last_digest(session: Session) -> str:
 
 def format_delivery_status(session: Session, settings: Settings) -> list[str]:
     """One line per enabled channel: the last delivery status. Never prints the webhook URL or an address."""
+    from sounding.deliver import gave_up
     from sounding.models import Delivery
 
     lines = []
@@ -120,6 +121,8 @@ def format_delivery_status(session: Session, settings: Settings) -> list[str]:
             continue
         when = d.last_attempt_at.isoformat(timespec="minutes") if d.last_attempt_at else "-"
         err = f" error={d.error}" if d.error else ""
+        if gave_up(d.status, d.attempts):
+            err += f" (no more automatic retries; resend: deliver --digest {d.digest_id} --channel {channel})"
         lines.append(f"delivery {channel}: {d.status} digest={d.digest_id} attempts={d.attempts} at={when}{err}")
     return lines
 
