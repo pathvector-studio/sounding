@@ -3,12 +3,16 @@
 #
 #   scripts/drill-restore-upgrade.sh restore [--ref <branch-or-tag>] [--keep]
 #   scripts/drill-restore-upgrade.sh upgrade [--from <tag>] [--ref <branch-or-tag>] [--keep]
+#   scripts/drill-restore-upgrade.sh rollback [--from <tag>] [--ref <branch-or-tag>] [--keep]
 #
-#   restore  install <ref> -> synthetic feed -> digest (webhook once) -> scripts/backup.sh -> destroy the instance
+#   restore  install <ref> -> synthetic feed -> digest (webhook once) -> scripts/backup.sh -> a snapshot that claims a
+#            newer migration revision is refused by restore.sh --yes with live data untouched -> destroy the instance
 #            (containers, volume, image, directory) -> install <ref> again into an empty directory -> put .env and
 #            the snapshot's profile.yaml back -> scripts/restore.sh --yes -> the data, profile and .env are the same.
 #   upgrade  install <from> (default: the newest vX.Y.Z tag) -> same data -> scripts/backup.sh -> install.sh again with
 #            <ref> (the documented update path) -> migrations at head, data, profile and .env the same.
+#   rollback upgrade as above, then back to <from> (README 「更新」): restore.sh --yes --no-start <pre-upgrade snapshot>
+#            -> install.sh with <from> -> version, migration revision, data, profile and .env as before the upgrade.
 #   --ref    the version under test (default: the current branch). Only committed changes are tested.
 #   --keep   leave the instance and the work directory in place (the script prints how to remove them).
 #
@@ -18,7 +22,7 @@
 set -euo pipefail
 
 mode="${1:-}"
-case "$mode" in restore|upgrade) shift ;; -h|--help|"") sed -n '2,17p' "$0"; exit 0 ;; *) echo "unknown mode: $mode" >&2; exit 2 ;; esac
+case "$mode" in restore|upgrade|rollback) shift ;; -h|--help|"") sed -n '2,21p' "$0"; exit 0 ;; *) echo "unknown mode: $mode" >&2; exit 2 ;; esac
 ref=""
 from=""
 keep=0
@@ -27,18 +31,18 @@ while [ $# -gt 0 ]; do
     --ref) ref="${2:?--ref needs a value}"; shift 2 ;;
     --from) from="${2:?--from needs a value}"; shift 2 ;;
     --keep) keep=1; shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[ "$mode" = upgrade ] || [ -z "$from" ] || { echo "--from is only for upgrade" >&2; exit 2; }
+[ "$mode" != restore ] || [ -z "$from" ] || { echo "--from is only for upgrade and rollback" >&2; exit 2; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 if [ -z "$ref" ]; then
   ref="$(git -C "$repo" symbolic-ref --short -q HEAD)" || { echo "detached HEAD: pass --ref <branch-or-tag>" >&2; exit 2; }
 fi
-if [ "$mode" = upgrade ] && [ -z "$from" ]; then
+if [ "$mode" != restore ] && [ -z "$from" ]; then
   from="$(git -C "$repo" tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
   [ -n "$from" ] || { echo "no vX.Y.Z tag to upgrade from: pass --from" >&2; exit 2; }
 fi
@@ -223,11 +227,43 @@ backup() {
 
 wait_up() { compose up -d --no-build --wait --wait-timeout 300 >/dev/null; ok "all services healthy"; }
 
+# A snapshot taken by a "newer Sounding" (its migration revision unknown to this version) must be refused before
+# restore.sh touches the live database. Made by moving alembic_version forward for one backup, then back.
+refuse_newer() {  # <expected fingerprint>
+  step "a snapshot from a newer version: scripts/restore.sh --yes refuses it, live data untouched"
+  local future="zzzz_drill_future" fsnap out
+  psql_q "update alembic_version set version_num = '${future}'" >/dev/null
+  sleep 1   # backup.sh names snapshots by the second
+  (cd "$dir" && BACKUP_DIR="${work}/future" scripts/backup.sh) >/dev/null
+  psql_q "update alembic_version set version_num = '${rev_before}'" >/dev/null
+  # shellcheck disable=SC2012
+  fsnap="$(ls -1d "${work}/future"/2*Z | tail -n 1)"
+  if out="$(cd "$dir" && BACKUP_DIR="$backups" scripts/restore.sh --yes "$fsnap" 2>&1)"; then
+    echo "$out" >&2; fail "restore.sh --yes accepted a snapshot at an unknown migration revision"
+  fi
+  printf '%s\n' "$out" | grep -q "does not know" || { echo "$out" >&2; fail "restore.sh failed for another reason"; }
+  ok "refused: $(printf '%s\n' "$out" | grep -o 'migration revision [^ ]*, which this version ([^)]*) does not know')"
+  compare "$1" "$(fingerprint)" "after the refused restore"
+  [ "$(compose ps --status running --services | grep -c '^sounding-\(worker\|web\)$')" = 2 ] \
+    || fail "worker and web are not running after the refused restore"
+  ok "worker and web kept running"
+}
+
+upgrade_to() {  # <ref>: the update path in README (install.sh again with the new ref)
+  step "upgrade: install.sh again with ${1} (the update path in README)"
+  rm -f "${dir}/docker-compose.override.yml"   # test the new version's own compose file
+  install "$1" SOUNDING_NO_START=1             # checkout only, so the names are checked before anything is built
+  guard_names
+  install "$1"
+  wait_up
+}
+
 if [ "$mode" = restore ]; then
   seed "$ref"
   wait_up
   before="$(fingerprint)"; rev_before="$(alembic_rev)"
   backup
+  refuse_newer "$before"
   mkdir -m 700 "$vault"; cp -p "${dir}/.env" "${vault}/.env"
   ok ".env kept aside (as the operator keeps it outside the backup)"
 
@@ -259,19 +295,42 @@ if [ "$mode" = restore ]; then
   check_served
   printf '\nPASS: restore drill (%s): digest %s, rows, profile.yaml and .env survived backup -> destroy -> reinstall -> restore.\n' \
     "$ref" "$digest_id"
+elif [ "$mode" = rollback ]; then
+  seed "$from"
+  wait_up
+  old_version="$(cat "${dir}/VERSION")"
+  before="$(fingerprint)"; rev_before="$(alembic_rev)"
+  backup   # README: take a backup before updating; this is the snapshot rolled back to
+  upgrade_to "$ref"
+  new_version="$(cat "${dir}/VERSION")"
+  ok "now at ${ref} (${new_version}), alembic $(alembic_rev)"
+
+  step "roll back (README 「更新」): restore.sh --yes --no-start <pre-upgrade snapshot>, then install.sh ${from}"
+  (cd "$dir" && BACKUP_DIR="$backups" scripts/restore.sh --yes --no-start "$snap")
+  [ -z "$(compose ps --status running --services | grep '^sounding-\(worker\|web\)$' || true)" ] \
+    || fail "worker or web is running after restore.sh --no-start"
+  ok "worker and web stayed stopped, so the ${ref} worker did not migrate the restored database"
+  install "$from" SOUNDING_NO_START=1
+  guard_names
+  install "$from"
+  wait_up
+
+  step "verify"
+  after="$(fingerprint)"; rev_after="$(alembic_rev)"
+  [ "$(cat "${dir}/VERSION")" = "$old_version" ] || fail "VERSION is $(cat "${dir}/VERSION"), not ${old_version}"
+  [ "$rev_after" = "$rev_before" ] || fail "alembic revision ${rev_before} -> ${rev_after}"
+  ok "back at ${from} (${old_version}), alembic ${rev_after}"
+  compare "$before" "$after" "rolled back"
+  check_served
+  printf '\nPASS: rollback drill %s -> %s -> %s: version, migration revision, digest %s, rows, profile.yaml and .env as before the upgrade.\n' \
+    "$from" "$ref" "$from" "$digest_id"
 else
   seed "$from"
   wait_up
   old_version="$(cat "${dir}/VERSION")"
   before="$(fingerprint)"; rev_before="$(alembic_rev)"
   backup   # README: take a backup before updating
-
-  step "upgrade: install.sh again with ${ref} (the update path in README)"
-  rm -f "${dir}/docker-compose.override.yml"   # test the new version's own compose file
-  install "$ref" SOUNDING_NO_START=1           # checkout only, so the names are checked before anything is built
-  guard_names
-  install "$ref"
-  wait_up
+  upgrade_to "$ref"
   new_version="$(cat "${dir}/VERSION")"
   ok "checkout ${from} (${old_version}) -> ${ref} (${new_version})"
 
