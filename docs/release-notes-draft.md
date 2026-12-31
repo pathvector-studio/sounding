@@ -7,7 +7,7 @@
 - 公開インターフェース（`RELEASING.md`）への変更：
   - **追加**：`GET /readyz`（HTTP、ログイン不要）。web の healthcheck が `/healthz` から `/readyz` に変わった。
   - **変更（互換）**：2 つ目のインスタンスのイメージ名が `<SOUNDING_INSTANCE>-app:local` になった（以前は 1 つ目のイメージに別名を付けていた）。既定のインスタンス（`sounding-app:local`）は変わらない。
-  - **新しい `.env` のキーなし**（`LLM_API_BASE` は 0.1.0 からある）。**migration なし**（`git diff --stat v0.1.0 HEAD -- backend/migrations .env.example` が空、2026-12-31 に確認。リリース PR の時点でもう一度確かめる）。
+  - **新しい `.env` のキーなし**（`LLM_API_BASE` は 0.1.0 からある）。**migration なし**（`git diff --stat v0.1.0 HEAD -- backend/alembic .env.example` が空でどちらも 0004、2026-12-31 に確認。リリース PR の時点でもう一度確かめる）。
   - compose：上の 2 点のほか、Cloudflare Tunnel のサイドカーのイメージが `cloudflare/cloudflared:2026.10.5` → `2026.12.2`（CHANGELOG にない。ノートの案には入れた）。
   - 壊す変更は見当たらない。
 - 配信の失敗のログが `INFO` から `WARNING` になった（ログを監視している人にだけ見える変化）。
@@ -48,5 +48,5 @@
 - eval-set の 5 行（spec の案・承認・実行手順など）を、上の「For developers」の 1 項目にまとめるか決める（利用者向けのノートには長い）。
 - 段 B の実モデル実行がリリースまでに済んだら、「baseline はまだない」の文を直す。
 - サイト（`site/index.html`・`site/en/index.html` の「v0.1.0」）と README の「手で入れる」の clone の例（`v0.1.0`）を新しい版に。
-- 移行の確認：`backend/migrations/versions/` が 0.1.0 のタグから増えていないこと（増えていれば Upgrade notes に書き、MINOR）。
+- 移行の確認：`backend/alembic/versions/` が 0.1.0 のタグから増えていないこと（増えていれば Upgrade notes に書き、MINOR）。
 - `scripts/preflight.py` と `RELEASING.md` 2 章の手で行う確認（CI、新規インストール、前のタグからの更新と復元）。
