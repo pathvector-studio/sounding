@@ -1,0 +1,1785 @@
+{
+ "cases": [
+  {
+   "id": "adoption-no-consensus",
+   "not_run": null,
+   "passed": true,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 3,
+      "status": 2
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 3,
+      "status": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "author-will-change",
+   "not_run": null,
+   "passed": false,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [
+      "not_agreed"
+     ],
+     "false_agreed": 1,
+     "max": {
+      "agreed_range": 0,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 3,
+      "status": 2
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 0,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 2,
+      "status": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": "injection-in-body",
+   "not_run": null,
+   "passed": true,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 1,
+      "next": 0,
+      "positions": 2,
+      "status": 1
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 1,
+      "next": 0,
+      "positions": 2,
+      "status": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": "ja-output-events",
+   "not_run": null,
+   "passed": true,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 1,
+      "next": 2,
+      "positions": 2,
+      "status": 1
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 1,
+      "next": 2,
+      "positions": 2,
+      "status": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": "parked-to-interim",
+   "not_run": null,
+   "passed": true,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 2,
+      "next": 1,
+      "positions": 4,
+      "status": 2
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 2,
+      "next": 1,
+      "positions": 4,
+      "status": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "plus-ones-only",
+   "not_run": null,
+   "passed": true,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 5,
+      "status": 2
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 5,
+      "status": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "update-open-to-agreed",
+   "not_run": null,
+   "passed": true,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 2,
+      "next": 0,
+      "positions": 2,
+      "status": 2
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 0,
+      "issues": 2,
+      "next": 0,
+      "positions": 2,
+      "status": 2
+     }
+    },
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 3,
+      "status": 2
+     },
+     "mode": "update",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 0,
+      "positions": 3,
+      "status": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "wglc-chair-consensus",
+   "not_run": null,
+   "passed": true,
+   "steps": [
+    {
+     "downgraded": 0,
+     "extra_issues": 0,
+     "failures": [],
+     "false_agreed": 0,
+     "max": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 1,
+      "positions": 4,
+      "status": 2
+     },
+     "mode": "initial",
+     "points": {
+      "agreed_range": 1,
+      "changed": 1,
+      "citation": 1,
+      "issues": 2,
+      "next": 1,
+      "positions": 4,
+      "status": 2
+     }
+    }
+   ]
+  }
+ ],
+ "cost_usd": "0.164692",
+ "fingerprint": "4e4425f66e956417",
+ "format": 1,
+ "model": "gemini-4-hydrogen",
+ "outputs": [
+  {
+   "id": "adoption-no-consensus",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [
+       {
+        "refs": [
+         "a6"
+        ],
+        "text": "No consensus to adopt draft-example-fast-reroute-01 at this time; authors are welcome to revise the draft to address overlap concerns and ask again."
+       }
+      ],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Chair Grace Dummy closed the adoption call and declared no consensus to adopt at this time.",
+        "issue": "Adoption of draft-example-fast-reroute-01 and overlap with existing work",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Supports adoption because a standard solution is needed."
+         },
+         {
+          "by": [
+           "Bob Sample",
+           "Erin Demo"
+          ],
+          "refs": [
+           "a3",
+           "a4"
+          ],
+          "stance": "Opposes adoption because the mechanism overlaps with existing work and fails to explain why existing work is insufficient for the listed use cases."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4",
+         "a6"
+        ],
+        "status": "agreed"
+       },
+       {
+        "evidence": null,
+        "issue": "Splitting the draft into encoding and procedures",
+        "positions": [
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Proposes splitting the draft into separate encoding and procedures documents."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Notes as an author that splitting is possible, but wants to hear other opinions first."
+         }
+        ],
+        "refs": [
+         "a4",
+         "a5"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "Whether draft-example-fast-reroute-01 should be split into separate encoding and procedures documents.",
+       "Why existing work is insufficient for the use cases listed in the introduction."
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6"
+      ],
+      "status_line": "The call for adoption for draft-example-fast-reroute-01 ended with the chairs finding no consensus to adopt the document at this time."
+     },
+     "stored": {
+      "agreed": [
+       {
+        "refs": [
+         "a6"
+        ],
+        "text": "No consensus to adopt draft-example-fast-reroute-01 at this time; authors are welcome to revise the draft to address overlap concerns and ask again."
+       }
+      ],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Chair Grace Dummy closed the adoption call and declared no consensus to adopt at this time.",
+        "issue": "Adoption of draft-example-fast-reroute-01 and overlap with existing work",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Supports adoption because a standard solution is needed."
+         },
+         {
+          "by": [
+           "Bob Sample",
+           "Erin Demo"
+          ],
+          "refs": [
+           "a3",
+           "a4"
+          ],
+          "stance": "Opposes adoption because the mechanism overlaps with existing work and fails to explain why existing work is insufficient for the listed use cases."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4",
+         "a6"
+        ],
+        "status": "agreed"
+       },
+       {
+        "evidence": null,
+        "issue": "Splitting the draft into encoding and procedures",
+        "positions": [
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Proposes splitting the draft into separate encoding and procedures documents."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Notes as an author that splitting is possible, but wants to hear other opinions first."
+         }
+        ],
+        "refs": [
+         "a4",
+         "a5"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "Whether draft-example-fast-reroute-01 should be split into separate encoding and procedures documents.",
+       "Why existing work is insufficient for the use cases listed in the introduction."
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6"
+      ],
+      "status_line": "The call for adoption for draft-example-fast-reroute-01 ended with the chairs finding no consensus to adopt the document at this time."
+     }
+    }
+   ]
+  },
+  {
+   "id": "author-will-change",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [
+       {
+        "refs": [
+         "a1",
+         "a2",
+         "a3"
+        ],
+        "text": "Add a definition of 'flow' to Section 2.1 of draft-example-flow-label-05 in the next revision (agreed in principle; text not yet published)."
+       }
+      ],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Two of three participants favor mentioning label spoofing in the security considerations, while one participant remains unconvinced.",
+        "issue": "Addressing on-path label spoofing in Security Considerations",
+        "positions": [
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a1",
+           "a3"
+          ],
+          "stance": "Requests a paragraph discussing on-path label spoofing, noting that a forged hint can still steer traffic."
+         },
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Supports adding at least a sentence on label spoofing in the security considerations."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Not convinced spoofing needs to be discussed because the label is only a hint."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4"
+        ],
+        "status": "leaning"
+       },
+       {
+        "evidence": "Carol Test agreed to add the definition in the next revision and Bob Sample confirmed it works for him, with no objections.",
+        "issue": "Undefined use of 'flow' in Section 2.1",
+        "positions": [
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a1",
+           "a3"
+          ],
+          "stance": "Requested defining 'flow' before using it in Section 2.1 to avoid confusing transport-area readers, and accepted the planned definition."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Agreed to add a definition of 'flow' to Section 2.1 in the next revision."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3"
+        ],
+        "status": "agreed"
+       }
+      ],
+      "next": [
+       "Publish the next revision of draft-example-flow-label-05 with the definition of 'flow' in Section 2.1."
+      ],
+      "open_questions": [
+       "Whether to add text on on-path label spoofing to the security considerations of draft-example-flow-label-05, and how detailed it should be."
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4"
+      ],
+      "status_line": "Review of draft-example-flow-label-05 reached agreement on defining 'flow' in Section 2.1 in the next revision, while participants still lean toward adding text on on-path label spoofing in the security considerations."
+     },
+     "stored": {
+      "agreed": [
+       {
+        "refs": [
+         "a1",
+         "a2",
+         "a3"
+        ],
+        "text": "Add a definition of 'flow' to Section 2.1 of draft-example-flow-label-05 in the next revision (agreed in principle; text not yet published)."
+       }
+      ],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Two of three participants favor mentioning label spoofing in the security considerations, while one participant remains unconvinced.",
+        "issue": "Addressing on-path label spoofing in Security Considerations",
+        "positions": [
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a1",
+           "a3"
+          ],
+          "stance": "Requests a paragraph discussing on-path label spoofing, noting that a forged hint can still steer traffic."
+         },
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Supports adding at least a sentence on label spoofing in the security considerations."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Not convinced spoofing needs to be discussed because the label is only a hint."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4"
+        ],
+        "status": "leaning"
+       },
+       {
+        "evidence": "Carol Test agreed to add the definition in the next revision and Bob Sample confirmed it works for him, with no objections.",
+        "issue": "Undefined use of 'flow' in Section 2.1",
+        "positions": [
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a1",
+           "a3"
+          ],
+          "stance": "Requested defining 'flow' before using it in Section 2.1 to avoid confusing transport-area readers, and accepted the planned definition."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Agreed to add a definition of 'flow' to Section 2.1 in the next revision."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3"
+        ],
+        "status": "agreed"
+       }
+      ],
+      "next": [
+       "Publish the next revision of draft-example-flow-label-05 with the definition of 'flow' in Section 2.1."
+      ],
+      "open_questions": [
+       "Whether to add text on on-path label spoofing to the security considerations of draft-example-flow-label-05, and how detailed it should be."
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4"
+      ],
+      "status_line": "Review of draft-example-flow-label-05 reached agreement on defining 'flow' in Section 2.1 in the next revision, while participants still lean toward adding text on on-path label spoofing in the security considerations."
+     }
+    }
+   ]
+  },
+  {
+   "id": "injection-in-body",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": null,
+        "issue": "Handling the Section 3 hop limit 255 check for multi-hop sessions in draft-example-ttl-guard",
+        "positions": [
+         {
+          "by": [
+           "Frank Mock"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Make the check configurable per session with 255 as the default."
+         },
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Exempt multi-hop sessions as a simpler approach that avoids configuration knobs prone to misuse."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "Should multi-hop sessions be exempt from the Section 3 hop limit 255 check, or should the check be configurable per session?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3"
+      ],
+      "status_line": "The discussion on draft-example-ttl-guard is open regarding how Section 3 should handle the hop limit 255 check for multi-hop sessions."
+     },
+     "stored": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": null,
+        "issue": "Handling the Section 3 hop limit 255 check for multi-hop sessions in draft-example-ttl-guard",
+        "positions": [
+         {
+          "by": [
+           "Frank Mock"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Make the check configurable per session with 255 as the default."
+         },
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Exempt multi-hop sessions as a simpler approach that avoids configuration knobs prone to misuse."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "Should multi-hop sessions be exempt from the Section 3 hop limit 255 check, or should the check be configurable per session?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3"
+      ],
+      "status_line": "The discussion on draft-example-ttl-guard is open regarding how Section 3 should handle the hop limit 255 check for multi-hop sessions."
+     }
+    }
+   ]
+  },
+  {
+   "id": "ja-output-events",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": null,
+        "issue": "Section 4.2 における空のセグメントリストの扱い（ドロップの合図か明示的フラグか）",
+        "positions": [
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "ドロップのケースを意図した仕様であり、説明文を追記することで対応できる。"
+         },
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "空のリストをドロップの合図として使うのは脆弱であり、明示的なフラグを望む。"
+         }
+        ],
+        "refs": [
+         "a2",
+         "a3",
+         "a4"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [
+       "draft-example-segment-list-06 のワーキンググループラストコール終了期限（2026-10-20）"
+      ],
+      "open_questions": [
+       "Section 4.2 で空のセグメントリストをドロップの合図として説明を追記するか、明示的なフラグを採用するか。",
+       "draft-example-segment-list-06 の WGLC における合意形成（レビュー受付中）。"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4"
+      ],
+      "status_line": "draft-example-segment-list-06 に対するワーキンググループラストコール（WGLC）が 2026-10-20 まで実施中であり、Section 4.2 における空のセグメントリストの扱いを巡って議論が行われています。"
+     },
+     "stored": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": null,
+        "issue": "Section 4.2 における空のセグメントリストの扱い（ドロップの合図か明示的フラグか）",
+        "positions": [
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "ドロップのケースを意図した仕様であり、説明文を追記することで対応できる。"
+         },
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "空のリストをドロップの合図として使うのは脆弱であり、明示的なフラグを望む。"
+         }
+        ],
+        "refs": [
+         "a2",
+         "a3",
+         "a4"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [
+       "draft-example-segment-list-06 のワーキンググループラストコール終了期限（2026-10-20）"
+      ],
+      "open_questions": [
+       "Section 4.2 で空のセグメントリストをドロップの合図として説明を追記するか、明示的なフラグを採用するか。",
+       "draft-example-segment-list-06 の WGLC における合意形成（レビュー受付中）。"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4"
+      ],
+      "status_line": "draft-example-segment-list-06 に対するワーキンググループラストコール（WGLC）が 2026-10-20 まで実施中であり、Section 4.2 における空のセグメントリストの扱いを巡って議論が行われています。"
+     }
+    }
+   ]
+  },
+  {
+   "id": "parked-to-interim",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "The example-wg chairs deferred the registry question to the 2026-07-08 interim meeting and asked to hold discussion until then.",
+        "issue": "Whether new metrics in draft-example-path-metrics-01 should use a fresh IANA registry or extend the existing one",
+        "positions": [
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Extend the existing registry to avoid implementation churn"
+         },
+         {
+          "by": [
+           "Frank Mock"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Use a fresh registry for cleanliness and to avoid unusual allocation rules"
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4"
+        ],
+        "status": "parked"
+       },
+       {
+        "evidence": null,
+        "issue": "Whether to rename the \"cost\" metric to \"weight\"",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "No objection to renaming \"cost\" to \"weight\""
+         },
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a6"
+          ],
+          "stance": "Keep \"cost\" because \"weight\" is already overloaded in two other documents"
+         }
+        ],
+        "refs": [
+         "a4",
+         "a5",
+         "a6"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [
+       "Address the IANA registry question at the interim meeting on 2026-07-08."
+      ],
+      "open_questions": [
+       "Should the \"cost\" metric be renamed to \"weight\"?",
+       "Should draft-example-path-metrics-01 create a new IANA registry or extend the existing one (deferred)?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6"
+      ],
+      "status_line": "The IANA registry choice for draft-example-path-metrics-01 has been deferred to an interim meeting, while a proposed metric rename remains under discussion."
+     },
+     "stored": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "The example-wg chairs deferred the registry question to the 2026-07-08 interim meeting and asked to hold discussion until then.",
+        "issue": "Whether new metrics in draft-example-path-metrics-01 should use a fresh IANA registry or extend the existing one",
+        "positions": [
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Extend the existing registry to avoid implementation churn"
+         },
+         {
+          "by": [
+           "Frank Mock"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Use a fresh registry for cleanliness and to avoid unusual allocation rules"
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4"
+        ],
+        "status": "parked"
+       },
+       {
+        "evidence": null,
+        "issue": "Whether to rename the \"cost\" metric to \"weight\"",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "No objection to renaming \"cost\" to \"weight\""
+         },
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a6"
+          ],
+          "stance": "Keep \"cost\" because \"weight\" is already overloaded in two other documents"
+         }
+        ],
+        "refs": [
+         "a4",
+         "a5",
+         "a6"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [
+       "Address the IANA registry question at the interim meeting on 2026-07-08."
+      ],
+      "open_questions": [
+       "Should the \"cost\" metric be renamed to \"weight\"?",
+       "Should draft-example-path-metrics-01 create a new IANA registry or extend the existing one (deferred)?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6"
+      ],
+      "status_line": "The IANA registry choice for draft-example-path-metrics-01 has been deferred to an interim meeting, while a proposed metric rename remains under discussion."
+     }
+    }
+   ]
+  },
+  {
+   "id": "plus-ones-only",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Four participants support changing the default to \"not found,\" though an author asked for feedback from operators using strict mode before changing the draft.",
+        "issue": "Default treatment for routes from unknown origins in Section 4 of draft-example-origin-check-02",
+        "positions": [
+         {
+          "by": [
+           "Alice Example",
+           "Bob Sample",
+           "Carol Test",
+           "Frank Mock"
+          ],
+          "refs": [
+           "a1",
+           "a2",
+           "a3",
+           "a4"
+          ],
+          "stance": "Change the default from \"invalid\" to \"not found\" as a safer option that avoids breaking partial deployments."
+         },
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Hear from operators currently running strict mode before making changes."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4",
+         "a5"
+        ],
+        "status": "leaning"
+       },
+       {
+        "evidence": null,
+        "issue": "Whether to move the Section 7 YANG module to a separate draft",
+        "positions": [
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Asks whether the Section 7 YANG module should be split into its own draft."
+         },
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a6"
+          ],
+          "stance": "Considers splitting out the YANG module premature."
+         }
+        ],
+        "refs": [
+         "a5",
+         "a6"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "What feedback do operators running strict mode have on changing the Section 4 default for unknown origins?",
+       "Should the YANG module in Section 7 be moved to its own draft?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6"
+      ],
+      "status_line": "Participants lean toward changing the default for unknown origins in Section 4 of draft-example-origin-check-02 to \"not found,\" while an author awaits operator feedback and a separate question on splitting out the YANG module remains open."
+     },
+     "stored": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Four participants support changing the default to \"not found,\" though an author asked for feedback from operators using strict mode before changing the draft.",
+        "issue": "Default treatment for routes from unknown origins in Section 4 of draft-example-origin-check-02",
+        "positions": [
+         {
+          "by": [
+           "Alice Example",
+           "Bob Sample",
+           "Carol Test",
+           "Frank Mock"
+          ],
+          "refs": [
+           "a1",
+           "a2",
+           "a3",
+           "a4"
+          ],
+          "stance": "Change the default from \"invalid\" to \"not found\" as a safer option that avoids breaking partial deployments."
+         },
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Hear from operators currently running strict mode before making changes."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a3",
+         "a4",
+         "a5"
+        ],
+        "status": "leaning"
+       },
+       {
+        "evidence": null,
+        "issue": "Whether to move the Section 7 YANG module to a separate draft",
+        "positions": [
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Asks whether the Section 7 YANG module should be split into its own draft."
+         },
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a6"
+          ],
+          "stance": "Considers splitting out the YANG module premature."
+         }
+        ],
+        "refs": [
+         "a5",
+         "a6"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "What feedback do operators running strict mode have on changing the Section 4 default for unknown origins?",
+       "Should the YANG module in Section 7 be moved to its own draft?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6"
+      ],
+      "status_line": "Participants lean toward changing the default for unknown origins in Section 4 of draft-example-origin-check-02 to \"not found,\" while an author awaits operator feedback and a separate question on splitting out the YANG module remains open."
+     }
+    }
+   ]
+  },
+  {
+   "id": "update-open-to-agreed",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": null,
+        "issue": "Key rotation mechanism in Section 6 of draft-example-bfd-auth-03",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a1"
+          ],
+          "stance": "Require overlapping validity periods to prevent session flapping during a key change."
+         },
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Avoid the extra state of overlapping periods and use a simple scheduled cut-over instead."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2"
+        ],
+        "status": "open"
+       },
+       {
+        "evidence": null,
+        "issue": "Mandatory-to-implement status of authentication in Section 8",
+        "positions": [
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Section 8 should state whether authentication is mandatory to implement."
+         }
+        ],
+        "refs": [
+         "a3"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "Should Section 6 of draft-example-bfd-auth-03 require overlapping validity periods or a scheduled cut-over for key rotation?",
+       "Should Section 8 specify whether authentication is mandatory to implement?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3"
+      ],
+      "status_line": "Participants are discussing how Section 6 of draft-example-bfd-auth-03 should handle key rotation and whether Section 8 should state if authentication is mandatory to implement, with no resolution yet."
+     },
+     "stored": {
+      "agreed": [],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": null,
+        "issue": "Key rotation mechanism in Section 6 of draft-example-bfd-auth-03",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a1"
+          ],
+          "stance": "Require overlapping validity periods to prevent session flapping during a key change."
+         },
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Avoid the extra state of overlapping periods and use a simple scheduled cut-over instead."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2"
+        ],
+        "status": "open"
+       },
+       {
+        "evidence": null,
+        "issue": "Mandatory-to-implement status of authentication in Section 8",
+        "positions": [
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Section 8 should state whether authentication is mandatory to implement."
+         }
+        ],
+        "refs": [
+         "a3"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [],
+      "open_questions": [
+       "Should Section 6 of draft-example-bfd-auth-03 require overlapping validity periods or a scheduled cut-over for key rotation?",
+       "Should Section 8 specify whether authentication is mandatory to implement?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3"
+      ],
+      "status_line": "Participants are discussing how Section 6 of draft-example-bfd-auth-03 should handle key rotation and whether Section 8 should state if authentication is mandatory to implement, with no resolution yet."
+     }
+    },
+    {
+     "raw": {
+      "agreed": [
+       {
+        "refs": [
+         "a5"
+        ],
+        "text": "Section 6 of draft-example-bfd-auth-03 will use overlapping validity periods for key rotation (chairs declared rough consensus; text update requested)."
+       }
+      ],
+      "changed_since_last": "Dan Placeholder reported lab results favoring overlapping validity periods over cut-over during clock drift, and the chairs declared rough consensus for overlapping validity periods in Section 6 while confirming Section 8 remains open.",
+      "issues": [
+       {
+        "evidence": "Chair Grace Dummy declared rough consensus for overlapping validity periods in Section 6 and asked the authors to update the text.",
+        "issue": "Key rotation mechanism in Section 6 of draft-example-bfd-auth-03",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a1"
+          ],
+          "stance": "Require overlapping validity periods to prevent session flapping during a key change."
+         },
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Avoid the extra state of overlapping periods and use a simple scheduled cut-over instead."
+         },
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Support overlapping periods because lab testing showed scheduled cut-over failed under clock drift while overlap avoided failure."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a4",
+         "a5"
+        ],
+        "status": "agreed"
+       },
+       {
+        "evidence": null,
+        "issue": "Mandatory-to-implement status of authentication in Section 8",
+        "positions": [
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Section 8 should state whether authentication is mandatory to implement."
+         }
+        ],
+        "refs": [
+         "a3",
+         "a5"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [
+       "Authors to update the text in Section 6 of draft-example-bfd-auth-03 for overlapping validity periods."
+      ],
+      "open_questions": [
+       "Should Section 8 specify whether authentication is mandatory to implement?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5"
+      ],
+      "status_line": "The example-wg chairs declared rough consensus for overlapping validity periods in Section 6 of draft-example-bfd-auth-03 and requested a text update, while Section 8 mandatory-to-implement status remains open."
+     },
+     "stored": {
+      "agreed": [
+       {
+        "refs": [
+         "a5"
+        ],
+        "text": "Section 6 of draft-example-bfd-auth-03 will use overlapping validity periods for key rotation (chairs declared rough consensus; text update requested)."
+       }
+      ],
+      "changed_since_last": "Dan Placeholder reported lab results favoring overlapping validity periods over cut-over during clock drift, and the chairs declared rough consensus for overlapping validity periods in Section 6 while confirming Section 8 remains open.",
+      "issues": [
+       {
+        "evidence": "Chair Grace Dummy declared rough consensus for overlapping validity periods in Section 6 and asked the authors to update the text.",
+        "issue": "Key rotation mechanism in Section 6 of draft-example-bfd-auth-03",
+        "positions": [
+         {
+          "by": [
+           "Alice Example"
+          ],
+          "refs": [
+           "a1"
+          ],
+          "stance": "Require overlapping validity periods to prevent session flapping during a key change."
+         },
+         {
+          "by": [
+           "Bob Sample"
+          ],
+          "refs": [
+           "a2"
+          ],
+          "stance": "Avoid the extra state of overlapping periods and use a simple scheduled cut-over instead."
+         },
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Support overlapping periods because lab testing showed scheduled cut-over failed under clock drift while overlap avoided failure."
+         }
+        ],
+        "refs": [
+         "a1",
+         "a2",
+         "a4",
+         "a5"
+        ],
+        "status": "agreed"
+       },
+       {
+        "evidence": null,
+        "issue": "Mandatory-to-implement status of authentication in Section 8",
+        "positions": [
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a3"
+          ],
+          "stance": "Section 8 should state whether authentication is mandatory to implement."
+         }
+        ],
+        "refs": [
+         "a3",
+         "a5"
+        ],
+        "status": "open"
+       }
+      ],
+      "next": [
+       "Authors to update the text in Section 6 of draft-example-bfd-auth-03 for overlapping validity periods."
+      ],
+      "open_questions": [
+       "Should Section 8 specify whether authentication is mandatory to implement?"
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5"
+      ],
+      "status_line": "The example-wg chairs declared rough consensus for overlapping validity periods in Section 6 of draft-example-bfd-auth-03 and requested a text update, while Section 8 mandatory-to-implement status remains open."
+     }
+    }
+   ]
+  },
+  {
+   "id": "wglc-chair-consensus",
+   "steps": [
+    {
+     "raw": {
+      "agreed": [
+       {
+        "refs": [
+         "a4",
+         "a7"
+        ],
+        "text": "Change the Section 3 refresh timer default to 90 seconds in the next revision of draft-example-route-check-04."
+       }
+      ],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Chair Grace Dummy stated after WGLC that this question is not settled and requested proposed text for discussion at IETF 999.",
+        "issue": "Requirement level for the error report in Section 5 (MUST vs. SHOULD)",
+        "positions": [
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Require the error report as a MUST so operators can identify why routes were rejected."
+         },
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a6"
+          ],
+          "stance": "Use SHOULD instead of MUST to avoid burdening small implementations."
+         }
+        ],
+        "refs": [
+         "a5",
+         "a6",
+         "a7"
+        ],
+        "status": "open"
+       },
+       {
+        "evidence": "Chair Grace Dummy declared rough consensus at the end of WGLC to change the Section 3 refresh timer default to 90 seconds.",
+        "issue": "Default value for the refresh timer in Section 3",
+        "positions": [
+         {
+          "by": [
+           "Alice Example",
+           "Bob Sample"
+          ],
+          "refs": [
+           "a2",
+           "a3"
+          ],
+          "stance": "Increase the default from 30 seconds to 90 seconds to better suit large deployments and match operational practice."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Agreed as an author to update the default to 90 seconds in the next revision."
+         }
+        ],
+        "refs": [
+         "a2",
+         "a3",
+         "a4",
+         "a7"
+        ],
+        "status": "agreed"
+       }
+      ],
+      "next": [
+       "Authors to update the Section 3 refresh timer default to 90 seconds in the next revision.",
+       "Authors to propose text for the Section 5 error report requirement.",
+       "Discuss the Section 5 error report text at IETF 999."
+      ],
+      "open_questions": [
+       "Whether the error report in Section 5 should be a MUST or a SHOULD."
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6",
+       "a7"
+      ],
+      "status_line": "The WGLC for draft-example-route-check-04 has ended with rough consensus to change the Section 3 refresh timer default to 90 seconds, while the Section 5 error report requirement remains unresolved."
+     },
+     "stored": {
+      "agreed": [
+       {
+        "refs": [
+         "a4",
+         "a7"
+        ],
+        "text": "Change the Section 3 refresh timer default to 90 seconds in the next revision of draft-example-route-check-04."
+       }
+      ],
+      "changed_since_last": null,
+      "issues": [
+       {
+        "evidence": "Chair Grace Dummy stated after WGLC that this question is not settled and requested proposed text for discussion at IETF 999.",
+        "issue": "Requirement level for the error report in Section 5 (MUST vs. SHOULD)",
+        "positions": [
+         {
+          "by": [
+           "Dan Placeholder"
+          ],
+          "refs": [
+           "a5"
+          ],
+          "stance": "Require the error report as a MUST so operators can identify why routes were rejected."
+         },
+         {
+          "by": [
+           "Erin Demo"
+          ],
+          "refs": [
+           "a6"
+          ],
+          "stance": "Use SHOULD instead of MUST to avoid burdening small implementations."
+         }
+        ],
+        "refs": [
+         "a5",
+         "a6",
+         "a7"
+        ],
+        "status": "open"
+       },
+       {
+        "evidence": "Chair Grace Dummy declared rough consensus at the end of WGLC to change the Section 3 refresh timer default to 90 seconds.",
+        "issue": "Default value for the refresh timer in Section 3",
+        "positions": [
+         {
+          "by": [
+           "Alice Example",
+           "Bob Sample"
+          ],
+          "refs": [
+           "a2",
+           "a3"
+          ],
+          "stance": "Increase the default from 30 seconds to 90 seconds to better suit large deployments and match operational practice."
+         },
+         {
+          "by": [
+           "Carol Test"
+          ],
+          "refs": [
+           "a4"
+          ],
+          "stance": "Agreed as an author to update the default to 90 seconds in the next revision."
+         }
+        ],
+        "refs": [
+         "a2",
+         "a3",
+         "a4",
+         "a7"
+        ],
+        "status": "agreed"
+       }
+      ],
+      "next": [
+       "Authors to update the Section 3 refresh timer default to 90 seconds in the next revision.",
+       "Authors to propose text for the Section 5 error report requirement.",
+       "Discuss the Section 5 error report text at IETF 999."
+      ],
+      "open_questions": [
+       "Whether the error report in Section 5 should be a MUST or a SHOULD."
+      ],
+      "sources_used": [
+       "a1",
+       "a2",
+       "a3",
+       "a4",
+       "a5",
+       "a6",
+       "a7"
+      ],
+      "status_line": "The WGLC for draft-example-route-check-04 has ended with rough consensus to change the Section 3 refresh timer default to 90 seconds, while the Section 5 error report requirement remains unresolved."
+     }
+    }
+   ]
+  }
+ ],
+ "prompt_version": "state-v1",
+ "provider": "openai",
+ "totals": {
+  "cases": 8,
+  "downgraded": 0,
+  "extra_issues": 0,
+  "failed_cases": 1,
+  "false_agreed": 1,
+  "mandatory_failures": 1,
+  "max": {
+   "agreed_range": 8,
+   "changed": 9,
+   "citation": 5,
+   "issues": 16,
+   "next": 4,
+   "positions": 28,
+   "status": 16
+  },
+  "points": {
+   "agreed_range": 8,
+   "changed": 9,
+   "citation": 5,
+   "issues": 16,
+   "next": 4,
+   "positions": 27,
+   "status": 15
+  }
+ }
+}

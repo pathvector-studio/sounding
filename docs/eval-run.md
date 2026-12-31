@@ -54,6 +54,7 @@ uv run python -m sounding.evalset validate     # 記録とベースラインの�
 uv run python -m sounding.evalset rescore      # 今の採点器で採点し直して、記録の点と一致するか
 uv run python -m sounding.evalset compare eval/runs/<版数>/<モデル>.json --report /tmp/eval-report.txt
 #   最初の 1 回はベースラインがないので候補の項目を出して 2 → それを eval/baseline.json に写す → もう一度 compare で 0
+#   （記録に必須の検査の不合格か誤った合意があると、R12 によりベースラインと同じ点でも 1 になる）
 ```
 
 - `--env-file` はスクリプトのプロセスの中でだけ読まれ、表示されない。コマンドラインにキーを直接書かない。

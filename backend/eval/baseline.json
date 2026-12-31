@@ -1,0 +1,26 @@
+{
+ "state-v1": {
+  "gemini-4-hydrogen": {
+   "false_agreed": 1,
+   "mandatory_failures": 1,
+   "max": {
+    "agreed_range": 8,
+    "changed": 9,
+    "citation": 5,
+    "issues": 16,
+    "next": 4,
+    "positions": 28,
+    "status": 16
+   },
+   "points": {
+    "agreed_range": 8,
+    "changed": 9,
+    "citation": 5,
+    "issues": 16,
+    "next": 4,
+    "positions": 27,
+    "status": 15
+   }
+  }
+ }
+}
