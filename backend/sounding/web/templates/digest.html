@@ -49,11 +49,19 @@
 {% if b.events %}
 <section>
   <h2>{{ t.events }}</h2>
+  {% for doc, evs in b|event_groups %}
+  {% if doc %}
+  <h3 class="document">{% if doc.url %}{{ link(doc.url, doc.doc) }}{% else %}<code>{{ doc.doc }}</code>{% endif %}{% if doc.state %} <span class="tag">{{ doc.state }}</span>{% endif %}{% if doc.title %} <span class="meta">{{ doc.title }}</span>{% endif %}</h3>
+  {% endif %}
   <ul>
-  {% for e in b.events %}
+  {% for e in evs %}
     <li>{{ e.label }}{% if e.ref %} <code>{{ e.ref }}</code>{% endif %}: {{ link(e.url, e.title) }} <span class="meta">({{ e.list }}, {{ e.occurred_at|dt }}{% if e.get("mail_url") %}, {{ link(e.mail_url, t.mail_notice) }}{% endif %})</span></li>
   {% endfor %}
   </ul>
+  {% if doc and doc.conversations %}
+  <p class="meta">{{ t.conversation }}: {% for c in doc.conversations %}<a href="/conversations/{{ c.id }}">{{ c.subject }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% endif %}
+  {% endfor %}
 </section>
 {% endif %}
 

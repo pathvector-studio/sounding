@@ -15,9 +15,15 @@ scheduled time therefore rebuilds the previous digest.
      "conversations": [{"id", "list", "subject", "state": {"version", "status_line", "changed_since_last"} | null,
                         "process": [{"doc", "state", "since", "url"}],
                         "new_messages", "participants": [name], "score", "web_url", "latest_url"}],
-     "events": [{"kind", "label", "ref", "title", "occurred_at", "url", "list", "mail_url"?}],
+     "events": [{"kind", "label", "ref", "doc", "title", "occurred_at", "url", "list", "mail_url"?}],
+     "documents": [{"name", "doc", "title", "state", "url", "changes", "milestone", "latest",
+                    "conversations": [{"id", "subject", "web_url"}]}],
      "items": [{"id", "title", "url", "feed", "summary" | null}],
      "counts": {...}}
+
+``events[].doc`` is the draft an event is about (name without revision) or null; ``documents`` has one entry
+per such draft ("documents that moved", ext-datatracker stage 3a) and the renderers show "Procedural updates"
+grouped by it (``event_groups``). Digests made before stage 3a have neither key and render as a flat list.
 """
 
 from __future__ import annotations
@@ -38,9 +44,9 @@ from sounding.classify import ALL_EVENT_KINDS
 from sounding.config import Settings
 from sounding.llm import LLMClient
 from sounding.models import (
-    Conversation, ConversationState, Digest, Event, Item, ItemSummary, JobRun, Selection, Source,
+    Conversation, ConversationState, Digest, Document, Event, Item, ItemSummary, JobRun, Selection, Source,
 )
-from sounding.process import process_views
+from sounding.process import MILESTONE_KINDS, document_views, linked_documents, process_views
 from sounding.profile import Profile
 from sounding.select import select_for_digest
 from sounding.text import mask_addresses
@@ -203,6 +209,12 @@ def _base_name(ref: str | None) -> str | None:
     return _REV_SUFFIX_RE.sub("", ref.lower()) if ref else None
 
 
+def _doc_of(ref: str | None) -> str | None:
+    """The draft an event is about (name without revision), or None when its ref is not a draft name."""
+    name = _base_name(ref)
+    return name if name and name.startswith("draft-") else None
+
+
 def _dt_title(ev: Event) -> str:
     """``draft-example-foo: WG Document -> In WG Last Call`` (revisions: ``-03 -> -04``)."""
     data = ev.data or {}
@@ -247,7 +259,7 @@ def _events(session: Session, profile: Profile, language: str, start: datetime, 
         if not tracked:
             continue
         row = {
-            "kind": ev.kind, "label": labels.get(ev.kind, ev.kind), "ref": ev.ref,
+            "kind": ev.kind, "label": labels.get(ev.kind, ev.kind), "ref": ev.ref, "doc": _doc_of(ev.ref),
             "title": mask_addresses(_dt_title(ev) if from_tracker else item.title),
             "occurred_at": ev.occurred_at.astimezone(UTC).isoformat(timespec="minutes"),
             "url": data.get("url") if from_tracker else item.url,
@@ -266,6 +278,45 @@ def _events(session: Session, profile: Profile, language: str, start: datetime, 
     merged = [(ev, row) for ev, row in mail if ev.id not in folded] + tracker
     merged.sort(key=lambda p: (p[0].occurred_at, p[0].id))
     return [row for _ev, row in merged]
+
+
+def _documents(
+    session: Session, settings: Settings, events: list[dict[str, Any]], convs: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Documents that moved in the period (spec ext-datatracker, stage 3a): one entry per draft named by the
+    shown ``events`` (their ``doc``), the events themselves stay in ``events``. Order: documents with a
+    milestone (adoption call, Last Call, publication) first, then the latest change first, then the name.
+
+    ``state``, ``title`` and ``url`` come from ``documents`` while the Datatracker is on (None otherwise, as for
+    the conversations' ``process``); ``conversations`` are this digest's conversations linked to the draft."""
+    names = list(dict.fromkeys(e["doc"] for e in events if e.get("doc")))
+    if not names:
+        return []
+    on = settings.datatracker_enabled
+    views = document_views(session, names, base=settings.ietf_datatracker_base) if on else {}
+    titles = {
+        n: t for n, t in session.execute(select(Document.name, Document.title).where(Document.name.in_(names)))
+    } if on else {}
+    linked = linked_documents(session, [c["id"] for c in convs])
+    out = []
+    for name in names:
+        rows = [e for e in events if e.get("doc") == name]
+        view = views.get(name) or {}
+        out.append({
+            "name": name, "doc": view.get("doc") or name,
+            "title": mask_addresses(titles[name]) if titles.get(name) else None,
+            "state": view.get("state"), "url": view.get("url"),
+            "changes": len(rows), "milestone": any(e["kind"] in MILESTONE_KINDS for e in rows),
+            "latest": max(e["occurred_at"] for e in rows),
+            "conversations": [
+                {"id": c["id"], "subject": c["subject"], "web_url": c["web_url"]}
+                for c in convs if name in linked.get(c["id"], [])
+            ],
+        })
+    out.sort(key=lambda d: d["name"])
+    out.sort(key=lambda d: d["latest"], reverse=True)
+    out.sort(key=lambda d: not d["milestone"])
+    return out
 
 
 def _items(session: Session, ids: list[int], language: str) -> list[dict[str, Any]]:
@@ -318,11 +369,12 @@ def build_digest(
         with session_factory() as s:
             convs = _conversations(s, settings, digest_id, res.conversation_ids, language, start, end)
             events = _events(s, profile, language, start, end)
+            documents = _documents(s, settings, events[:MAX_EVENTS], convs)
             items = _items(s, res.item_ids, language)
             health = _health(s, client, start, end)
             counts = {
                 "conversations": len(convs), "items": len(items), "events": min(len(events), MAX_EVENTS),
-                "events_total": len(events), "health": len(health),
+                "events_total": len(events), "documents": len(documents), "health": len(health),
                 "conversation_candidates": res.counts.get("conversation_candidates", 0),
                 "item_candidates": res.counts.get("item_candidates", 0),
                 "items_with_summary": sum(1 for i in items if i["summary"]),
@@ -332,7 +384,7 @@ def build_digest(
                            "end": end.astimezone(zone).isoformat(timespec="minutes"), "tz": settings.tz},
                 "language": language, "generated_at": now.astimezone(UTC).isoformat(timespec="seconds"),
                 "quiet": not (convs or events or items), "health": health, "conversations": convs,
-                "events": events[:MAX_EVENTS], "items": items, "counts": counts,
+                "events": events[:MAX_EVENTS], "documents": documents, "items": items, "counts": counts,
             }
             s.execute(Digest.__table__.update().where(Digest.id == digest_id).values(body_json=body))
             s.commit()
@@ -355,6 +407,7 @@ _TEXT = {
         "events": "Procedural updates", "items": "Related articles", "quiet": "No activity in this period (the digest ran normally).",
         "new": "{n} new messages", "new1": "1 new message", "changed": "Changed since last", "no_state": "(no summary yet)", "latest": "Latest message",
         "web": "Details", "participants": "Participants", "mail": "Mail notice", "since": "since {d}",
+        "conversation": "Conversation",
         "job_failed": "Job failed: {d}", "budget_skipped": "{d} conversation(s) not summarized: daily LLM budget exceeded",
         "llm_disabled": "LLM is disabled (LLM_PROVIDER=none): no summaries were made",
     },
@@ -363,6 +416,7 @@ _TEXT = {
         "events": "手続きの更新", "items": "関連記事", "quiet": "この期間は動きがありませんでした（ダイジェストは正常に動いています）。",
         "new": "新着 {n} 件", "changed": "前回から", "no_state": "（まだ要約なし）", "latest": "最新のメッセージ",
         "web": "詳細", "participants": "参加者", "mail": "通知メール", "since": "{d} から",
+        "conversation": "会話",
         "job_failed": "ジョブが失敗: {d}", "budget_skipped": "{d} 件の会話を要約していません（LLM の日次予算超過）",
         "llm_disabled": "LLM が無効です（LLM_PROVIDER=none）。要約は作られていません",
     },
@@ -377,6 +431,32 @@ def process_line(pr: dict[str, Any], t: dict[str, str]) -> str:
     """``[In WG Last Call] draft-x-04 (since 2026-10-01)``: one linked draft's state, without its link."""
     since = f" ({t['since'].format(d=pr['since'])})" if pr.get("since") else ""
     return f"[{pr['state']}] {pr['doc']}{since}"
+
+
+def event_groups(body: dict[str, Any]) -> list[tuple[dict[str, Any] | None, list[dict[str, Any]]]]:
+    """"Procedural updates" grouped by document: ``(document, its events)`` in ``documents`` order, then
+    ``(None, the events about no listed document)``. A body without ``documents`` (made before stage 3a) gives
+    one flat group. Events keep their chronological order inside a group."""
+    events = body.get("events") or []
+    docs = body.get("documents") or []
+    out: list[tuple[dict[str, Any] | None, list[dict[str, Any]]]] = []
+    names: set[str] = set()
+    for d in docs:
+        evs = [e for e in events if d.get("name") and e.get("doc") == d["name"]]
+        if evs:
+            out.append((d, evs))
+            names.add(d["name"])
+    rest = [e for e in events if e.get("doc") not in names]
+    if rest:
+        out.append((None, rest))
+    return out
+
+
+def document_line(doc: dict[str, Any]) -> str:
+    """``draft-x-04 [In WG Last Call] Title of draft-x``: a moved document's heading, without its link."""
+    state = f" [{doc['state']}]" if doc.get("state") else ""
+    title = f" {doc['title']}" if doc.get("title") else ""
+    return f"{doc['doc']}{state}{title}"
 
 
 def render_digest_text(body: dict[str, Any], language: str) -> str:
@@ -411,13 +491,23 @@ def render_digest_text(body: dict[str, Any], language: str) -> str:
                 lines.append(f"  {t['latest']}: {c['latest_url']}")
     if body.get("events"):
         lines += ["", f"[{t['events']}]"]
-        for e in body["events"]:
-            ref = f" {e['ref']}" if e.get("ref") else ""
-            lines.append(f"- {labels.get(e['kind'], e['kind'])}{ref}: {e['title']} ({_when(e['occurred_at'])})")
-            if e.get("url"):
-                lines.append(f"  {e['url']}")
-            if e.get("mail_url"):
-                lines.append(f"  {t['mail']}: {e['mail_url']}")
+        for doc, evs in event_groups(body):
+            pad = "  " if doc else ""
+            if doc:
+                lines.append(f"* {document_line(doc)}")
+                if doc.get("url"):
+                    lines.append(f"  {doc['url']}")
+            for e in evs:
+                ref = f" {e['ref']}" if e.get("ref") else ""
+                lines.append(f"{pad}- {labels.get(e['kind'], e['kind'])}{ref}: {e['title']} ({_when(e['occurred_at'])})")
+                if e.get("url") and not (doc and e["url"] == doc.get("url")):
+                    lines.append(f"{pad}  {e['url']}")
+                if e.get("mail_url"):
+                    lines.append(f"{pad}  {t['mail']}: {e['mail_url']}")
+            for c in (doc or {}).get("conversations") or []:
+                lines.append(f"  {t['conversation']}: {c['subject']}")
+                if c.get("web_url"):
+                    lines.append(f"    {c['web_url']}")
     if body.get("items"):
         lines += ["", f"[{t['items']}]"]
         for i in body["items"]:

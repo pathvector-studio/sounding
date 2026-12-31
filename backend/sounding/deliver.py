@@ -35,7 +35,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from sounding.config import Settings
-from sounding.digest import EVENT_LABELS, _TEXT, _lang, _when, process_line, render_digest_text
+from sounding.digest import (
+    EVENT_LABELS, _TEXT, _lang, _when, document_line, event_groups, process_line, render_digest_text,
+)
 from sounding.models import Delivery, Digest
 from sounding.safe import clean_body, clean_url
 
@@ -144,13 +146,21 @@ def render_digest_html(body: dict[str, Any], language: str) -> str:
             if clean_url(c.get("latest_url")):
                 out.append(f"<p><small>{_a(c['latest_url'], t['latest'])}</small></p>")
     if body.get("events"):
-        out.append(f"<h2>{e(t['events'])}</h2><ul>")
-        for ev in body["events"]:
-            ref = f" {ev['ref']}" if ev.get("ref") else ""
-            label = f"{labels.get(ev['kind'], ev['kind'])}{ref}: {ev['title']}"
-            mail = f" <small>{_a(ev['mail_url'], t['mail'])}</small>" if clean_url(ev.get("mail_url")) else ""
-            out.append(f"<li>{_a(ev.get('url'), label)} <small>({e(_when(ev['occurred_at']))})</small>{mail}</li>")
-        out.append("</ul>")
+        out.append(f"<h2>{e(t['events'])}</h2>")
+        for doc, evs in event_groups(body):
+            if doc:
+                out.append(f"<h3>{_a(doc.get('url'), document_line(doc))}</h3>")
+            out.append("<ul>")
+            for ev in evs:
+                ref = f" {ev['ref']}" if ev.get("ref") else ""
+                label = f"{labels.get(ev['kind'], ev['kind'])}{ref}: {ev['title']}"
+                mail = f" <small>{_a(ev['mail_url'], t['mail'])}</small>" if clean_url(ev.get("mail_url")) else ""
+                out.append(f"<li>{_a(ev.get('url'), label)} <small>({e(_when(ev['occurred_at']))})</small>{mail}</li>")
+            out.append("</ul>")
+            convs = (doc or {}).get("conversations") or []
+            if convs:
+                links = ", ".join(_a(c.get("web_url"), c["subject"]) for c in convs)
+                out.append(f"<p><small>{e(t['conversation'])}: {links}</small></p>")
     if body.get("items"):
         out.append(f"<h2>{e(t['items'])}</h2><ul>")
         for it in body["items"]:

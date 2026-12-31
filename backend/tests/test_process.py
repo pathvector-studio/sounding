@@ -267,6 +267,89 @@ def test_digest_shows_where_the_draft_stands(session, sf, srcs):
     assert all(c["process"] == [] for c in off.body["conversations"])
 
 
+def _moved_documents(session, srcs):
+    """FOO: Last Call and a new revision (folded with its I-D Action mail), linked to a conversation; BAR: a later
+    plain state change; plus a mail notice about no draft."""
+    ml, dt = srcs
+    document(session, FOO, WG_LC, rev="04")
+    document(session, BAR, {**WG_DOC, "draft-iesg": {"slug": "pub-req", "name": "Publication Requested"}}, rev="07")
+    a = msg(session, ml, f"[{WG}] WGLC: {FOO}", hours=2)
+    dt_event(session, dt, FOO, "ietf.last_call", "draft-stream-ietf", WG_DOC["draft-stream-ietf"], WG_LC["draft-stream-ietf"],
+             at=T0 + timedelta(hours=1))
+    dt_event(session, dt, FOO, "ietf.id_action", "rev", {"slug": "03", "name": "03"}, {"slug": "04", "name": "04"},
+             at=T0 + timedelta(hours=1, minutes=5))
+    dt_event(session, dt, BAR, "ietf.state_change", "draft-iesg", WG_DOC["draft-iesg"],
+             {"slug": "pub-req", "name": "Publication Requested"}, at=T0 + timedelta(hours=5), rev="07")
+    notice = msg(session, ml, f"I-D Action: {FOO}-04.txt", hours=1, auto=True, author="internet-drafts")
+    other = msg(session, ml, "WG meeting schedule", hours=3, auto=True, author="secretariat")
+    session.add_all([
+        Event(source_id=ml.id, item_id=notice.id, conversation_id=notice.conversation_id, kind="ietf.id_action",
+              ref=f"{FOO}-04", occurred_at=notice.published_at),
+        Event(source_id=ml.id, item_id=other.id, conversation_id=other.conversation_id, kind="ietf.other_notice",
+              ref=None, occurred_at=other.published_at),
+    ])
+    session.commit()
+    return a, notice, other
+
+
+def test_digest_groups_procedural_updates_by_document(session, sf, srcs):
+    a, notice, other = _moved_documents(session, srcs)
+    body = build_digest(sf, make_settings(), client=None, profile=prof(), now=NOW).body
+    assert [(e["kind"], e["doc"]) for e in body["events"]] == [
+        ("ietf.last_call", FOO), ("ietf.id_action", FOO), ("ietf.other_notice", None), ("ietf.state_change", BAR),
+    ]
+    foo, bar = body["documents"]  # the milestone first, although BAR moved later
+    assert foo == {
+        "name": FOO, "doc": f"{FOO}-04", "title": f"Title of {FOO}", "state": "In WG Last Call", "url": f"{BASE}/doc/{FOO}/",
+        "changes": 2, "milestone": True, "latest": foo["latest"],
+        "conversations": [{"id": a.conversation_id, "subject": f"[{WG}] WGLC: {FOO}", "web_url": f"{WEB}/conversations/{a.conversation_id}"}],
+    }
+    assert (bar["name"], bar["state"], bar["changes"], bar["milestone"], bar["conversations"]) == (
+        BAR, "Publication Requested", 1, False, [])
+    assert body["counts"]["documents"] == 2
+
+    text = render_digest_text(body, "en")
+    section = text[text.index("[Procedural updates]"):]
+    assert section.index(f"* {FOO}-04 [In WG Last Call] Title of {FOO}") < section.index(f"* {BAR}-07 [Publication Requested]")
+    assert section.index(f"* {BAR}-07") < section.index("- Other notice: WG meeting schedule")  # the rest comes last
+    assert f"  - Last Call {FOO}-04: {FOO}: WG Document → In WG Last Call" in section
+    assert f"    Mail notice: {notice.url}" in section
+    assert f"  Conversation: [{WG}] WGLC: {FOO}\n    {WEB}/conversations/{a.conversation_id}" in section
+    assert section.count(f"{BASE}/doc/{FOO}/") == 1  # the document link, not repeated on each change
+    assert f"  会話: [{WG}] WGLC: {FOO}" in render_digest_text(body, "ja")
+    html = render_digest_html(body, "en")
+    assert f'<h3><a href="{BASE}/doc/{FOO}/">{FOO}-04 [In WG Last Call] Title of {FOO}</a></h3>' in html
+    assert f'Conversation: <a href="{WEB}/conversations/{a.conversation_id}">' in html
+
+    # IETF_DATATRACKER=off: still grouped by the draft named in the events, but no stale state, title or link
+    off = build_digest(sf, make_settings(ietf_datatracker="off"), client=None, profile=prof(), now=NOW).body
+    assert all((d["state"], d["title"], d["url"]) == (None, None, None) for d in off["documents"])
+    assert f"* {FOO}\n" in render_digest_text(off, "en")
+
+
+def test_digest_made_before_grouping_still_renders_flat(session, sf, srcs):
+    _moved_documents(session, srcs)
+    body = build_digest(sf, make_settings(), client=None, profile=prof(), now=NOW).body
+    old = {**body, "events": [{k: v for k, v in e.items() if k != "doc"} for e in body["events"]]}
+    del old["documents"]
+    text = render_digest_text(old, "en")
+    assert f"\n- Last Call {FOO}-04: " in text and "\n* draft-" not in text
+    assert "<h3>" not in render_digest_html(old, "en").split("Procedural updates")[1]
+
+
+def test_digest_page_groups_procedural_updates(session, srcs, tmp_path: Path):
+    a, _notice, _other = _moved_documents(session, srcs)
+    build_digest(get_session_factory(), make_settings(), client=None, profile=prof(), now=NOW)
+    prof_path = tmp_path / "profile.yaml"
+    prof_path.write_text("profile:\n  language: en\n")
+    app = create_app(make_settings(session_secret=SECRET, web_password_hash="", profile_path=str(prof_path)), get_session_factory())
+    page = TestClient(app, base_url=WEB).get("/").text
+    assert page.count('<h3 class="document">') == 2
+    assert f'<a href="/conversations/{a.conversation_id}">[{WG}] WGLC: {FOO}</a>' in page
+    api = TestClient(app, base_url=WEB).get("/api/digests/latest").json()
+    assert [d["name"] for d in api["body"]["documents"]] == [FOO, BAR]
+
+
 def test_conversation_page_and_api_show_the_process_state(session, srcs, tmp_path: Path):
     ml, dt = srcs
     document(session, FOO, WG_LC, rev="04")
