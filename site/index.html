@@ -4,54 +4,87 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sounding — 議論の現在地を毎朝届けるダイジェスト</title>
-<meta name="description" content="IETF メーリングリストと RSS から、あなたの興味に合うものだけを選び、スレッドごとに「議論の現在地」を要約して届けるセルフホスト型ダイジェスト。">
+<meta name="description" content="IETF メーリングリストと RSS から、あなたの興味に合うものだけを選び、スレッドごとに「議論の現在地」（争点・合意・未決着・前回からの変化）を要約して届けるセルフホスト型ダイジェスト。">
 <link rel="alternate" hreflang="en" href="https://sounding.pathvector.dev/en/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230b5cad%27/%3E%3Cpath d=%27M4 12q6-4 12 0t12 0M4 20q6-4 12 0t12 0%27 stroke=%27white%27 stroke-width=%273%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div class="wrap">
-<header><span class="brand">Sounding</span><span class="lang">日本語 · <a href="/en/" hreflang="en" lang="en">English</a></span></header>
+<header><span class="brand">Sounding <span class="badge">v0.1.0 プレビュー</span></span><span class="lang">日本語 · <a href="/en/" hreflang="en" lang="en">English</a></span></header>
 <main>
 <h1>Sounding — where the discussion stands</h1>
 <p class="lead">追いかける議論が今どこまで来たかを、毎朝のダイジェストで確かめる。セルフホスト型、まずはネットワークエンジニア向け。</p>
+<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<p class="links"><a href="#install">インストール</a> · <a href="https://github.com/pathvector-studio/sounding">GitHub</a> · <a href="https://github.com/pathvector-studio/sounding/releases/latest">最新リリース</a> · <a href="https://github.com/pathvector-studio/sounding#readme">ドキュメント</a></p>
 
 <h2>Sounding とは</h2>
-<p>フォローしている IETF メーリングリストのスレッドごとに、次の 4 点をまとめて届けます。</p>
+<p>メーリングリストは、全部読めば分かります。でも全部は読めません。Sounding は、フォローしている IETF メーリングリストのスレッドごとに、次の 4 点だけをまとめて届けます。</p>
 <ul>
-<li>何が争点か</li>
-<li>合意はどこまで進んだか</li>
-<li>何が未決着か</li>
-<li>前回から何が動いたか</li>
+<li><strong>争点</strong>：何が議論されているか</li>
+<li><strong>合意</strong>：どこまで合意が進んだか</li>
+<li><strong>未決着</strong>：何がまだ決まっていないか</li>
+<li><strong>変化</strong>：前回から何が動いたか</li>
 </ul>
-<p>RSS / Atom の記事も同じダイジェストに入ります。すべてを見せるのではなく、あなたの興味プロファイルに合うものだけを選びます。自分のマシンで動かし、LLM は自分のキーを使います。</p>
+<p>「現在地」は新着があった会話だけ、前回の状態からの差分で更新します。すべてを見せるのではなく、あなたの興味プロファイルに合うものだけを選び、選んだ理由も記録します。RSS / Atom の記事は短い要約にして同じダイジェストに入れます。出力には必ず出典へのリンクが付きます。</p>
+
+<div class="example" aria-label="ダイジェストの 1 項目の例">
+<p class="example-label">例（架空のスレッド）</p>
+<p class="example-title">[ex-wg] draft-example-flowspec-ext — WGLC</p>
+<dl>
+<dt>争点</dt><dd>新しい action の定義範囲と、既存実装との互換性</dd>
+<dt>合意</dt><dd>flow の定義は議長が合意を宣言</dd>
+<dt>未決着</dt><dd>なりすまし対策の扱い（著者は次の版で変えると発言）</dd>
+<dt>変化</dt><dd>前回は未決着だった flow の定義が合意に</dd>
+</dl>
+</div>
+
+<h2>今できること</h2>
+<ul>
+<li><strong>取得</strong>：IETF メーリングリスト（選んだリストのみ、匿名 IMAP）と RSS / Atom を定時に取得します。</li>
+<li><strong>届け方</strong>：Web UI、JSON API、Atom フィード、メール（SMTP）、webhook（Discord / Slack）。メールと webhook はチャネルごとに 1 回だけ送ります。</li>
+<li><strong>LLM</strong>：Anthropic か、OpenAI 互換のサーバー（OpenAI、Gemini API の OpenAI 互換エンドポイントなど）。1 日の費用の上限（<code>LLM_DAILY_BUDGET_USD</code>）で止まります。</li>
+<li><strong>運用</strong>：1 コマンドのインストールと更新、バックアップと復元、<code>/readyz</code> によるヘルスチェック、配信の失敗はログに <code>WARNING</code> で残ります。</li>
+<li><strong>開き方</strong>：このマシンだけ（既定）、パスワード付きで LAN に、Tailscale、Cloudflare Tunnel + Access。</li>
+</ul>
+
+<h2>要約の品質の確かめ方</h2>
+<p>「現在地」の要約が合意を取り違えていないかを、合成のスレッド 8 件と、その「正解の現在地」で確かめています。採点器は LLM を使わず、テストに組み込んであるので、プロンプトを変えると回帰が分かります。</p>
+<p>実モデルでの最初の実行（Gemini API の無料枠、OpenAI 互換エンドポイント経由）では 8 件中 7 件が合格し、その結果を比較の基準として記録しました。残る 1 件は採点側の照合のしかたによるもので、扱いを検討中です。これは合成ケースでの結果で、実際のメーリングリストでの精度を保証するものではありません。</p>
+
+<h2 id="install">インストール</h2>
+<p>Docker Compose が必要です。</p>
+<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<p>最新リリースを取得し、秘密の値を生成した <code>.env</code> を作って起動します。聞かれるのは取得時の連絡先と、任意の LLM プロバイダーとキーだけです。もう一度実行すると更新になり、<code>.env</code> はそのまま残ります。</p>
+<p>このアドレスは最新リリースに添付した <code>install.sh</code> に転送されます。実行前に中身を読めます：<a href="https://github.com/pathvector-studio/sounding/releases/latest">最新リリース</a>、またはリポジトリの <a href="https://github.com/pathvector-studio/sounding/blob/main/install.sh"><code>install.sh</code></a>。設定と使い方は <a href="https://github.com/pathvector-studio/sounding#readme">README</a>（日本語）にあります。</p>
+
+<h2>何がどこに送られるか</h2>
+<ul>
+<li>出力は要約と出典リンクだけです。メッセージや記事の本文は再配布せず、取得した本文も保持期間（<code>CONTENT_RETENTION_DAYS</code>）を過ぎたら削除します。</li>
+<li>LLM は自分のキーを持ち込みます。既定は <code>none</code> で、キーを入れるまで LLM には何も送りません。</li>
+<li>LLM を選ぶと、件名・前処理した本文・送信者の表示名がそのプロバイダーへ送られます。メールアドレスは伏せてから送ります。送信者のアドレスは保存しません。</li>
+<li>キーは worker だけが受け取り、ログにもデータベースにも出しません。</li>
+<li>Gemini API の無料枠では、送った内容を Google が製品の改善に使います。Sounding の開発では、無料枠は合成の評価ケースにだけ使っています。</li>
+<li>このサイトは静的なページで、Cookie もスクリプトも使いません（配信は Cloudflare）。</li>
+</ul>
+
+<h2>現状</h2>
+<p>v0.1.0 はプレビュー版です。0.x のあいだは、壊す変更が入ることがあります（そのときは <a href="https://github.com/pathvector-studio/sounding/blob/main/CHANGELOG.md">CHANGELOG</a> に手順を書きます）。情報源は今のところ IETF メーリングリストと RSS / Atom だけです。</p>
+<p>v0.1.0 のあとに main に入ったもの（次のリリースに入る予定）：OpenAI 互換サーバーへの対応の広がり（Gemini のエンドポイント、使用量を返さないサーバーでも上限で止まる）、<code>/readyz</code> と運用の手引き、リリース前の検査をまとめた preflight、インストール・復元・更新の通し確認、上の評価セット。</p>
+<p>ひとりで開発しています。ホスティング版はありません。質問と不具合は <a href="https://github.com/pathvector-studio/sounding/issues">GitHub Issues</a> へ（日本語でも英語でも）、脆弱性は <a href="https://github.com/pathvector-studio/sounding/blob/main/SECURITY.md">SECURITY.md</a> の手順で非公開で。</p>
 
 <h2>名前の由来</h2>
 <p>sounding は「測深」、つまり水深を測って自分の位置を確かめることです（taking soundings）。もうひとつ、sound out は「意見や合意の度合いを探る」という意味の句動詞です。膨大な一次情報の海で議論の現在地を測り、IETF の合意形成の温度を探る。その両方を一語で表す名前として選びました。</p>
 
-<h2>インストール</h2>
-<p>Docker Compose が必要です。</p>
-<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
-<p>このアドレスは最新リリースに添付した <code>install.sh</code> に転送されます。実行前に中身を読めます：<a href="https://github.com/pathvector-studio/sounding/releases/latest">最新リリース</a>、またはリポジトリの <a href="https://github.com/pathvector-studio/sounding/blob/main/install.sh"><code>install.sh</code></a>。</p>
-
-<h2>何がどこに送られるか</h2>
-<ul>
-<li>出力は要約と出典リンクだけです。メッセージや記事の本文は再配布せず、取得した本文も保持期間を過ぎたら削除します。</li>
-<li>LLM は自分のキーを持ち込みます（Anthropic、または OpenAI 互換）。既定は <code>none</code> で、キーを入れるまでマシンの外には何も送りません。</li>
-<li>LLM に渡す前に、メールアドレスは伏せます。</li>
-<li>開き方は選べます：このマシンだけ、パスワード付きで LAN に、Tailscale、Cloudflare Tunnel + Access。</li>
-</ul>
-
-<h2>現状</h2>
-<p>プレビュー版（v0.1.0）です。情報源は今のところ IETF メーリングリストと RSS / Atom です。</p>
-
 <h2>リンク</h2>
 <ul>
 <li><a href="https://github.com/pathvector-studio/sounding">GitHub: pathvector-studio/sounding</a></li>
+<li><a href="https://github.com/pathvector-studio/sounding/releases">リリース</a> · <a href="https://github.com/pathvector-studio/sounding/blob/main/CHANGELOG.md">CHANGELOG</a></li>
+<li><a href="https://pathvector.dev/">PathVector Studio</a></li>
 <li>ライセンス: MIT</li>
 </ul>
 </main>
-<footer>Sounding は <a href="https://github.com/pathvector-studio">pathvector-studio</a> のオープンソースです。</footer>
+<footer>Sounding は <a href="https://pathvector.dev/">PathVector Studio</a> のオープンソースです（<a href="https://github.com/pathvector-studio">GitHub</a>）。</footer>
 </div>
 </body>
 </html>
