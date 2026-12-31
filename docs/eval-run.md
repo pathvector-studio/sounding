@@ -106,6 +106,20 @@ ${EDITOR:-vi} ~/.config/sounding/eval.env      # LLM_API_KEY= の右に Google A
 grep -c '^LLM_API_KEY=.' ~/.config/sounding/eval.env   # 1 なら入っている（値は表示しない）
 ```
 
+### 2a. 環境ファイルの検査（キー不要の扱い・何も外に送らない）
+キーを貼った・差し替えた直後に、モデルを呼ばずに環境ファイルだけを確かめる。手順 4 と同じ `--budget-usd` を渡す。
+```bash
+(cd backend && uv run python -m sounding.evalset check-env --env-file ~/.config/sounding/eval.env --budget-usd 6 --allow-high-budget)
+```
+- ファイルを**テキストとして読むだけ**（シェルで読み込まない・プロバイダーを作らない・接続しない）。値は表示しない。キーは「set, <文字数> characters」「empty」「placeholder」と形の問題だけを出す。`LLM_PROVIDER`・`LLM_MODEL_*`・`LLM_API_BASE` のホストは秘密ではないので表示する。
+- 1 行 1 つ、`ok` / `warn` / `FAIL`。最後の行が `env: ok for run`（終了コード 0。`warn` があってもよい）か `env: problems above`（1）。ファイルが読めなければ 2。
+- 見るもの：
+  - 形式：権限が 600 か（ほかの人が読めれば `FAIL`）、`KEY=VALUE` でない行（中身は出さず行番号だけ）、BOM、Windows の改行（CR が値に残り、キーが拒否される）、同じキーの重複、値の前後の空白・閉じていない引用符・`$` などのシェル文字・全角文字（`eval-run.sh` がシェルで読んだとき書いたとおりにならない。`LLM_API_KEY= …` のように `=` のあとに空白があると、シェルは値を空にして残りをコマンドとして実行し、エラーにキーが出る）、使われないキー（`LLM_*` 以外）。
+  - 必須：`LLM_PROVIDER` が `anthropic` か `openai`、`LLM_API_KEY` が空・`change-me`・`<…>` のままでない、`openai` なら `LLM_MODEL_MAIN`。`LLM_API_BASE` は http(s) の URL で、Gemini のホストなら `/v1beta/openai/`、127.0.0.1 以外への平文の http は `FAIL`。キーが `AIza…`（Gemini）・`sk-ant-…`（Anthropic）で始まらなければ `warn` だけ。選んだケースが分割（チャンク）されるほど長いときだけ `LLM_MODEL_CHEAP` も必須（今の 13 ケースは分割されない）。
+  - 予算：`run` と同じ規則（0 以下・`--allow-high-budget` なしの 5 超は `FAIL`）。呼び出し回数（13 ケースで 15 回）と、サーバーが `usage` を返さなかったときの 1 回あたりの下限（出力の上限 `LLM_MAX_OUTPUT_TOKENS` × 出力の単価。単価表にないモデルは最高単価）を出し、予算に収まらなければ何回目までで `not_run: budget` になるかを `warn` で出す。入力の分は足していないので、実際の上限見積もりはこれより少し多い（15 回で $4.8 と出たら実際は $5.2 前後）。
+  - このシェルに `LLM_*` が出ていて、ファイルにないもの（`eval-run.sh` はファイルをシェルの上に読むので、その値も実行に入る）を `warn` で名前だけ出す。
+- キーが**有効か**は確かめない（それは事業者に送らないと分からない）。拒否されたら手順 4 の `STOPPED: the provider rejected the API key` のとおり。
+
 ### 3. 予行（キー不要・何も外に送らない）
 テストと、**本番と同じ `scripts/eval-run.sh --env-file` の経路**を手元のモック LLM サーバー（`python -m sounding.evalmock`、OpenAI 互換・127.0.0.1 だけで待つ）に向けて通す。
 ```bash
