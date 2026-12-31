@@ -629,7 +629,8 @@ def test_cli_run_fake_good_is_a_keyless_rehearsal(session, monkeypatch, tmp_path
     assert ev.main(["run", "--fake", "good", "--out", str(out)]) == 0
     record = json.loads(out.read_text(encoding="utf-8"))
     assert record["provider"] == "fake" and record["totals"]["failed_cases"] == 0
-    assert record["totals"]["points"] == record["totals"]["max"]
+    assert record["totals"]["cases"] == len(ALL_CASES) and {c["id"] for c in record["cases"]} == ALL_CASES
+    assert record["totals"]["points"] == record["totals"]["max"] and record["totals"]["false_agreed"] == 0
     assert "time: " in capsys.readouterr().out
     assert ev.main(["rescore", str(out)]) == 0
 
@@ -641,6 +642,11 @@ def test_cli_run_fake_false_agreement_is_reported_as_a_regression(session, monke
     assert ev.main(["run", "--fake", "false-agreement", "--out", str(out)]) == 1
     record = json.loads(out.read_text(encoding="utf-8"))
     assert record["totals"]["false_agreed"] > 0
+    # every case, the five added for the gaps included, fails on not_agreed (docs/eval-cases.md)
+    assert {c["id"] for c in record["cases"]} == ALL_CASES
+    assert record["totals"]["failed_cases"] == len(ALL_CASES)
+    for c in record["cases"]:
+        assert not c["passed"] and any("not_agreed" in s["failures"] for s in c["steps"]), c["id"]
     baseline = tmp_path / "baseline.json"
     good = fixture_record()
     baseline.write_text(json.dumps({good["prompt_version"]: {good["model"]: ev.baseline_entry(good)}}), encoding="utf-8")
