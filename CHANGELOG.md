@@ -9,6 +9,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ### Added
 - Developers: `docs/eval-run.md` describes all 13 cases, explains how to re-take the baseline, and estimates the time and cost of a Gemini free-tier run. Runs without token usage now take `--budget-usd 6 --allow-high-budget` because 15 calls no longer fit under 4, which fixes the failing mock-server test. Nothing changes for users.
 - Developers: re-taking the evaluation baseline now ends with one page against the previous run: per case pass/fail (`BROKE`, `fixed`, `new`, `gone`), the judged points, cost and time (`python -m sounding.evalset diff`, and automatically from `run` when it replaces a record). Records also keep each case's cost and time and the run's time (optional fields; older records stay valid). No scoring rule changes. Nothing changes for users.
+- Developers: `python -m sounding.evalset check-env --env-file <file> --budget-usd <n>` checks an eval env file right after a key is pasted or replaced, without calling a model or showing any value: file permissions and format (CR line endings, stray spaces or quotes the shell would misread), the keys `run` needs, and what the budget guard would do with a server that returns no usage. Nothing changes for users.
 
 ### Changed
 - Delivery: a webhook or email that fails in a way the receiver cannot have taken it (`connect_error`, `http_429`, `http_502`–`504`) is tried once more 10 seconds later in the same run instead of waiting a day for the next digest. It still counts as one attempt.

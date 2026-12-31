@@ -12,7 +12,7 @@ Development tool, not part of the ``python -m sounding`` CLI. Pieces:
   entry and ``compare_report`` lays the two side by side;
 * prompt fingerprint (R14): ``prompt_fingerprint`` / ``check_prompt_version``.
 
-``python -m sounding.evalset check | run | validate | rescore | compare`` (``run`` stops without sending
+``python -m sounding.evalset check | check-env | run | validate | rescore | compare | diff`` (``run`` stops without sending
 anything when ``LLM_PROVIDER=none``; how to run it with a real model: ``docs/eval-run.md``). Case refs (``a1``) are mapped to the production refs (``m<items.id>``) by
 the runner and back again before scoring, so scores, fixtures and records only ever use case refs.
 """
@@ -1266,6 +1266,29 @@ def cmd_check(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check_env(args: argparse.Namespace) -> int:
+    """Check an env file for ``run`` without sending anything. 0: ok (warnings allowed), 1: problems, 2: unreadable."""
+    from sounding.evalenv import check_env_file
+
+    path = Path(args.env_file).expanduser()
+    try:
+        cases = _selected(args.case)
+        calls = sum(len(c.steps) for c in cases)
+        # Rough (chars / 4, as state.py estimates): would a step's messages be split into cheap-tier chunks?
+        chunked = any(sum(len(m.body) for m in s.messages) / 4 > st.MAX_INPUT_TOKENS for c in cases for s in c.steps)
+        report = check_env_file(path, budget_usd=args.budget_usd, allow_high_budget=args.allow_high_budget,
+                                max_budget_usd=MAX_BUDGET_USD, calls=calls, chunked=chunked)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read the env file ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    print(report.render())
+    if report.failed:
+        print("env: problems above; fix the file and check again (nothing was sent)")
+        return 1
+    print("env: ok for run (nothing was sent; the key itself is only tested by the provider)")
+    return 0
+
+
 def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     """Run the cases against the configured model (manual only; never in CI)."""
     from sounding.cli import run_migrations
@@ -1463,6 +1486,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sounding.evalset", description="Evaluation set for 'where it stands'.")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="load every case and check the prompt version").set_defaults(func=cmd_check)
+    e = sub.add_parser("check-env", help="check an env file for run (format, required keys, budget) without "
+                                         "sending anything or showing values")
+    e.add_argument("--env-file", required=True)
+    e.add_argument("--case", action="append", help="only this case (repeatable; changes the call count)")
+    e.add_argument("--budget-usd", type=Decimal, default=Decimal("2"), help="the value you will pass to run")
+    e.add_argument("--allow-high-budget", action="store_true", help=f"allow --budget-usd above {MAX_BUDGET_USD}")
+    e.set_defaults(func=cmd_check_env)
     r = sub.add_parser("run", help="run the cases against the configured model (needs EVAL_DATABASE_URL)")
     r.add_argument("--case", action="append", help="only this case (repeatable)")
     r.add_argument("--budget-usd", type=Decimal, default=Decimal("2"), help="stop when this run has cost this much")
