@@ -8,9 +8,15 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 
 ### Added
 - Developers: `docs/eval-run.md` describes all 13 cases, explains how to re-take the baseline, and estimates the time and cost of a Gemini free-tier run. Runs without token usage now take `--budget-usd 6 --allow-high-budget` because 15 calls no longer fit under 4, which fixes the failing mock-server test. Nothing changes for users.
+- Developers: re-taking the evaluation baseline now ends with one page against the previous run: per case pass/fail (`BROKE`, `fixed`, `new`, `gone`), the judged points, cost and time (`python -m sounding.evalset diff`, and automatically from `run` when it replaces a record). Records also keep each case's cost and time and the run's time (optional fields; older records stay valid). No scoring rule changes. Nothing changes for users.
 
 ### Changed
+- Delivery: a webhook or email that fails in a way the receiver cannot have taken it (`connect_error`, `http_429`, `http_502`–`504`) is tried once more 10 seconds later in the same run instead of waiting a day for the next digest. It still counts as one attempt.
+- Delivery: when the last automatic retry of a channel fails, the worker logs it at ERROR with the `deliver` command to resend by hand, and `status`, the status page and `/api/status` (`gave_up`) say there will be no more automatic retries. Before, it looked the same as the first failure.
 - A provider refusing an LLM call for billing (HTTP 402, no credit, quota or prepaid balance used up) is now recorded as `billing` instead of `http_402` / `rate_limited`. Developers: `python -m sounding.evalset run` stops at the first such refusal, says that the model did not run because of the key's billing tier or balance (not the cases), keeps the record out of `eval/runs/` and exits with 2.
+
+### Fixed
+- Delivery: the worker and a manual `deliver` / `digest --once` running at the same time no longer send the same digest to the same channel twice; the later one reports `in_progress` and sends nothing (`deliver` exits 1).
 
 ## [0.2.0] - 2026-12-31
 

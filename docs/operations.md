@@ -58,6 +58,9 @@ ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新�
 | `WARNING sounding.jobs: fetch failed for rss <URL>: connection_error` | その情報源の取得が失敗した（ほかの情報源は続く） | `python -m sounding sources`（`consecutive_failures`）。フィードの URL、外への接続 |
 | `WARNING sounding.jobs: source <kind> <key> has failed 3 times in a row` | 3 回続けて失敗 | 同上。IETF なら `FETCH_CONTACT` と IMAP への到達 |
 | `WARNING sounding.deliver: digest <id>: webhook delivery failed (<トークン>), attempts=<n>` | そのチャネルへの配信が失敗した。次のダイジェストの実行で 1 回だけ再送する（README「配信」） | 4 章 |
+| `ERROR sounding.deliver: digest <id>: webhook delivery failed (<トークン>), attempts=2: no more automatic retries; resend by hand: python -m sounding deliver --digest <id> --channel webhook` | 自動の再送も失敗した。**このチャネルはもう自動では送らない**。`status` の行と状態ページにも `no more automatic retries` が出る（`/api/status` では `gave_up: true`） | 4 章で原因を直し、行にあるコマンドで手で送る |
+| `WARNING sounding.deliver: digest <id>: webhook delivery got <トークン>, trying once more in 10s` | 一時的な失敗（`connect_error`、`http_429`、`http_502`〜`504`）。同じ実行の中で 10 秒後に 1 回だけ送り直す（試行回数は 1 回のまま）。続く行が `sent` なら対応は不要。頻繁に出るなら受け手を見る | 4 章 |
+| `INFO sounding.deliver: digest <id>: <channel> delivery skipped: another process is sending it` | worker と手動の `deliver` / `digest --once` が同時に同じチャネルを送ろうとした。後から来た方は送らない（結果は `in_progress`） | 少し待って `status` |
 | `ERROR sounding.deliver: digest <id>: <channel> delivery crashed: <型名>` | 送信処理の想定外の例外 | issue に型名と版を添えて報告 |
 | `ERROR sounding.worker: job <name> failed`（続けてトレースバック） | ジョブ全体が例外で止まった。DB に繋がらないときはこれになる（`job_runs` にも残らない） | 5 章の順で DB から |
 | `ERROR sounding.worker: job <name>: profile error: ...` / `digest job not registered: ...` | `config/profile.yaml` が不正 | プロファイルを直して `docker compose restart sounding-worker` |
@@ -72,7 +75,8 @@ ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新�
 - `not_configured`：チャネルを有効にしたが値が空か `change-me`。`.env` を直して `docker compose up -d`（worker を作り直す）。
 - `connect_error` / `timeout`：受け手に届かない。URL のホスト、外への接続（`sounding-egress`）を確かめる。
 - `http_4xx`：URL が無効（webhook を消した、トークンが違う）。`http_3xx` はリダイレクト（追わない）。
-- `http_5xx`：受け手の障害。次の実行で 1 回だけ自動で再送する。
+- `http_5xx`：受け手の障害。次の実行で 1 回だけ自動で再送する（`502`〜`504` と `http_429`、`connect_error` は、その前に同じ実行の中でも 1 回送り直している）。
+- `in_progress`（手動の `deliver` の結果）：別のプロセスがいまそのチャネルを送っている。何も送っていない。終わってから `status` を見る。
 - `smtp_auth_failed` / `starttls_unavailable` など：SMTP の設定（README「配信」）。
 
 直したら手で送り直す（試行回数の上限は無視される。送れたチャネルは `--force` なしでは送らない）。
@@ -81,7 +85,7 @@ ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新�
 docker compose exec sounding-worker python -m sounding deliver --digest <id> --channel webhook
 ```
 
-自動の再送は最初と合わせて 2 回まで、3 日以内の期間のダイジェストだけ。それより古いものは手で送る。
+自動の再送は最初と合わせて 2 回まで、3 日以内の期間のダイジェストだけ。それより古いものは手で送る。2 回目も失敗すると、ログに `ERROR ... no more automatic retries` が 1 回だけ出て、`status` の行の末尾に `(no more automatic retries; resend: deliver --digest <id> --channel <channel>)` が付く。3 日の枠を過ぎて再送されなかったもの（試行 1 回のまま）にはこの印は付かないので、`failed` の行の日付も見る。
 
 ## 5. 異常時の切り分け順
 
