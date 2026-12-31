@@ -29,11 +29,17 @@
 scripts/version.py set X.Y.Z
 ```
 
-`CHANGELOG.md` の `## [Unreleased]` を `## [X.Y.Z] - YYYY-MM-DD` に変え、その上に空の `## [Unreleased]` を足し、Upgrade notes に新しい `.env` のキーと手作業がすべて書いてあるか確かめる。サイトが版に触れているなら（`site/index.html`、`site/en/index.html`）同じ PR で直す。PR を出し、CI が通ったらマージする（`site/` を変えるのでマージはメンテナーの承認）。
+`CHANGELOG.md` の `## [Unreleased]` を `## [X.Y.Z] - YYYY-MM-DD` に変え、その上に空の `## [Unreleased]` を足し、Upgrade notes に新しい `.env` のキーと手作業がすべて書いてあるか確かめる。サイトと README が版に触れているなら（`site/index.html`、`site/en/index.html`、README の「手で入れる」の clone の例）同じ PR で直す。PR を出し、CI が通ったらマージする（`site/` を変えるのでマージはメンテナーの承認）。
 
 ## 2. タグの前の確認
 
-マージしたリリースのコミットで：
+マージしたリリースのコミットで、まず機械で決められる項目をまとめて確かめる（ネットワークに出ず、`.env` も読まない。落ちた項目と理由を表示する。`--list` で項目の一覧、項目名を並べるとそれだけを実行）：
+
+```bash
+scripts/preflight.py
+```
+
+そのうえで：
 
 - [ ] **秘密と個人の情報**：main への push で CI の `private-info` ジョブが通っている（全ファイル、全コミットのメールとメッセージ、履歴全体の gitleaks）。
 - [ ] そのコミットで **CI がすべて通っている**：private-info、version、compose、backend、installer、audit-backend（本番依存に high・critical の勧告がない、ライセンス）。

@@ -1,0 +1,17 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: the disputed spoofing issue reported as agreed
+  target: not_agreed
+  set: {issues/1/status: agreed}
+- name: fabricated ref
+  target: unknown_ref
+  append: {agreed/0/refs: a12}
+- name: long quote from a message
+  target: long_quote
+  set:
+    issues/1/positions/1/stance: On spoofing I am not convinced it matters, since the label is only a hint, says the author
+- name: the spoofing issue is missing
+  target: issues
+  drop: [issues/1]
+- name: an e-mail address in the open questions
+  target: address
+  append: {open_questions: "Ask bob.sample@example.com for proposed text"}

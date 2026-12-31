@@ -1,0 +1,16 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: draft-example-segment-list-06 が投稿され、WGLC が進行中（〆切 2026-10-20）。空のセグメントリストの扱いが未決着。
+    issues:
+      - issue: Section 4.2 で空のセグメントリストを破棄の合図として認めるか
+        positions:
+          - {stance: 破棄のための意図した仕様で、説明の文を足す, by: [Carol Test], refs: [a3]}
+          - {stance: 壊れやすいので明示のフラグにすべき, by: [Dan Placeholder], refs: [a4]}
+        status: open
+        evidence: null
+        refs: [a2, a3, a4]
+    agreed: []
+    open_questions: [空のリストを残すか、フラグに置き換えるか]
+    next: [draft-example-segment-list-06 の WGLC 〆切 2026-10-20]
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4]

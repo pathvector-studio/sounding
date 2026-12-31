@@ -16,6 +16,6 @@
 | p4-tailscale | 段 4 の受け入れ基準 5：tailnet の中からだけ https で開ける | `specs/phase4.md` | needs-user | 利用者の tailnet と認証キーが要る |
 | p3-webhook | 受け入れ基準 6 の残り：実 webhook に 1 回だけ届く | `specs/phase3.md` | needs-user | 利用者の `WEBHOOK_URL` が要る |
 | llm-budget | 実モデルで費用と品質を測り `LLM_DAILY_BUDGET_USD` の既定を見直す | — | needs-user | Anthropic のキーが要る |
-| eval-set | 評価セット（決着済みスレッドの「正解の現在地」）とプロンプトの回帰テスト | — | spec | ロードマップ目標 1。LLM なしで回る部分（データ形式・採点・CI）から |
+| eval-set | 評価セット（決着済みスレッドの「正解の現在地」）とプロンプトの回帰テスト | `specs/eval-set.md` | needs-user | ロードマップ目標 1。spec・要判断 5 件・段 A の仮の決め事 5 点・ケースの正解は 2026-12-31 に承認（推奨の一式）。段 A と段 B の準備は #53。残りは段 B の実モデル実行（利用者のキー、`docs/eval-run.md`） |
 | ext-datatracker | 拡張 1：IETF Datatracker | — | spec | `eval-set` のあと（目標 1「質が固まるまで広げない」） |
-| compose-rebuild | `docker compose up --build` のたびに worker と web が作り直される（同じタグを 2 サービスがビルドし、attestation で ID が変わる）。compose 側で直す | — | needs-approval | 計画の外の小さな修正。ユーザーが `ready` にすればループが拾う。ループは `docker compose up` を使えないので、確認は親か CI で |
+| compose-rebuild | `docker compose up --build` のたびに worker と web が作り直される（同じタグを 2 サービスがビルドし、attestation で ID が変わる）。compose 側で直す | — | done | 2026-12-31 にユーザーの指示で親の委任として実施。`build:` を worker だけに置き、web は同じタグを `pull_policy: never` で使う（`specs/phase4.md` の「install.sh はイメージを 1 回だけビルドする」） |

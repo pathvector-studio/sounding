@@ -13,6 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from sounding.config import Settings, is_set
 from sounding.llm.base import (
@@ -37,6 +38,7 @@ ANTHROPIC_DEFAULT_MODELS: dict[str, str] = {"main": "claude-opus-5-5", "cheap": 
 REQUEST_TIMEOUT_SECONDS = 300.0  # a long conversation plus reasoning can take minutes
 SDK_MAX_RETRIES = 2  # the SDK's own retries for 429 / 5xx / connection errors
 ATTEMPTS = 2  # one try plus one retry when the answer does not match the schema
+GEMINI_HOST = "generativelanguage.googleapis.com"  # Gemini's OpenAI-compatible endpoint
 
 
 class LLMProvider(Protocol):
@@ -176,7 +178,10 @@ class OpenAIProvider(BaseProvider):
 
     Chosen over the Responses API because Chat Completions is what OpenAI-compatible servers
     (``LLM_API_BASE``: Ollama, vLLM, gateways) implement, and its usage and refusal fields are
-    simple. ``max_completion_tokens`` is used because reasoning models reject ``max_tokens``.
+    simple. ``max_completion_tokens`` is used because reasoning models reject ``max_tokens``
+    (except for Gemini's endpoint, see ``_uses_max_tokens``). The request carries only model,
+    messages, response_format and the token limit: no sampling or streaming fields, which
+    compatible servers vary on.
     """
 
     name = "openai"
@@ -214,26 +219,45 @@ class OpenAIProvider(BaseProvider):
             )
         return self._client
 
+    def _uses_max_tokens(self) -> bool:
+        """Gemini's compatibility layer documents no ``max_completion_tokens``; send ``max_tokens``.
+
+        Only for that host: OpenAI's reasoning models reject ``max_tokens``, and gateways may pass
+        the request on to them.
+        """
+        if not self._base_url:
+            return False
+        host = (urlsplit(self._base_url).hostname or "").lower()
+        return host == GEMINI_HOST
+
     def _call_once(self, *, model, tier, system, user, schema, max_tokens) -> RawResponse:  # type: ignore[override]
         import openai
 
         client = self._sdk()
+        limit = {"max_tokens": max_tokens} if self._uses_max_tokens() else {"max_completion_tokens": max_tokens}
         try:
             response = client.chat.completions.create(
                 model=model,
-                max_completion_tokens=max_tokens,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 response_format={
                     "type": "json_schema",
                     "json_schema": {"name": "result", "schema": schema, "strict": True},
                 },
+                **limit,
             )
         except openai.APIStatusError as exc:
             raise LLMError(_status_code(exc.status_code)) from None
         except openai.APIError:
             raise LLMError("connection_error") from None
-        usage = Usage()
-        if response.usage is not None:
+        # A server that reports no usage must not make the call look free (the budget would never
+        # be reached): count every input byte as a token (a token is at least one byte) and the
+        # whole output limit.
+        usage = Usage(
+            input_tokens=len(system.encode()) + len(user.encode()), output_tokens=max_tokens,
+        )
+        if response.usage is None:
+            log.warning("llm server returned no usage for %r; charging the upper bound", model)
+        else:
             details = response.usage.prompt_tokens_details
             cached = (details.cached_tokens or 0) if details is not None else 0
             usage = Usage(

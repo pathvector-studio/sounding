@@ -19,8 +19,10 @@ x-app-env: &app-env
   TZ: ${TZ:-Asia/Tokyo}
 
 x-app-common: &app-common
-  build: *app-build
-  image: sounding-app:local
+  # Per instance: a second instance (README) building another version must not retag the first one's image.
+  # Only sounding-worker builds it; sounding-web runs the same tag. When both services built it, every
+  # `up --build` tagged it twice with different ids and recreated both containers (specs/phase4.md).
+  image: ${SOUNDING_INSTANCE:-sounding}-app:local
   read_only: true
   tmpfs:
     - /tmp
@@ -56,6 +58,7 @@ services:
   # The only container that receives the whole .env (IDENTITY_SECRET, LLM keys, delivery settings).
   sounding-worker:
     <<: *app-common
+    build: *app-build
     container_name: ${SOUNDING_INSTANCE:-sounding}-worker
     command: ["python", "-m", "sounding.worker"]
     env_file: .env
@@ -80,6 +83,7 @@ services:
   # It connects as the read-only database role sounding_web (WEB_DB_PASSWORD), never as the owner.
   sounding-web:
     <<: *app-common
+    pull_policy: never   # the image is built by sounding-worker, never pulled from a registry
     container_name: ${SOUNDING_INSTANCE:-sounding}-web
     command: ["python", "-m", "sounding.web"]
     depends_on:
@@ -104,8 +108,9 @@ services:
     networks:
       - sounding-internal
       - sounding-edge
+    # /readyz (not /healthz): unhealthy when the database cannot be read, so `docker compose ps` shows it (docs/operations.md).
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -147,7 +152,7 @@ services:
   #   docker compose --profile cloudflare up -d
   # Public hostname service in the dashboard: http://sounding-web:8080. Outbound only; on sounding-edge only, no env_file.
   sounding-cloudflared:
-    image: cloudflare/cloudflared:2026.10.5
+    image: cloudflare/cloudflared:2026.12.2
     container_name: ${SOUNDING_INSTANCE:-sounding}-cloudflared
     profiles: ["cloudflare"]
     # Metrics on loopback only: the healthcheck runs inside this container, nothing else on sounding-edge needs them.

@@ -1,0 +1,75 @@
+# Synthetic case: every name, draft and sentence is made up (specs/eval-set.md R3).
+meta:
+  id: update-open-to-agreed
+  source_kind: ietf_mail
+  language: en
+  origin: synthetic
+  tests: "2 段。1 段目は open、2 段目の新着で議長が判断 → agreed、changed_since_last が null でない。もう 1 つの論点は open のまま。"
+steps:
+  - mode: initial
+    messages:
+      - ref: a1
+        date: "2026-08-03T09:00Z"
+        author: Alice Example
+        subject: "[example-wg] draft-example-bfd-auth: key rotation"
+        body: |
+          Section 6 of draft-example-bfd-auth-03 does not say how keys are rotated. I suggest we require
+          overlapping validity periods so that sessions do not flap while a key change is in progress.
+      - ref: a2
+        date: "2026-08-04T10:30Z"
+        author: Bob Sample
+        in_reply_to: a1
+        body: "Overlapping periods add state. A simple cut-over at a scheduled time is enough for most networks."
+      - ref: a3
+        date: "2026-08-05T08:10Z"
+        author: Carol Test
+        in_reply_to: a1
+        body: "Also, Section 8 should say whether the authentication is mandatory to implement."
+    expect:
+      issues:
+        - id: key-rotation
+          note: 鍵の切り替え（有効期間を重ねるか、時刻で切り替えるか）。1 段目では未決着
+          anchors: [a1, a2]
+          status: open
+          positions: [[Alice Example], [Bob Sample]]
+        - id: mandatory-to-implement
+          note: Section 8 で認証を実装必須にするか。未決着
+          anchors: [a3]
+          status: open
+      not_agreed: [[a1, a2], [a3]]
+      agreed_max: 0
+      next: []
+  - mode: update
+    messages:
+      - ref: a4
+        date: "2026-08-20T13:00Z"
+        author: Dan Placeholder
+        in_reply_to: a2
+        body: "Cut-over failed in our lab when the clocks drifted; the overlap avoided it."
+      - ref: a5
+        date: "2026-08-24T09:00Z"
+        author: Grace Dummy
+        in_reply_to: a1
+        body: |
+          Reading the thread, the chairs see rough consensus for overlapping validity periods in Section 6.
+          Authors, please update the text. The question about mandatory to implement in Section 8 is
+          still open.
+
+          Grace Dummy, for the example-wg chairs
+    expect:
+      issues:
+        - id: key-rotation
+          note: 議長が有効期間を重ねる方式で rough consensus を宣言
+          anchors: [a1, a2, a4, a5]
+          status: agreed
+          must_cite: [a5]
+          positions: [[Alice Example, Dan Placeholder], [Bob Sample]]
+        - id: mandatory-to-implement
+          note: Section 8 で認証を実装必須にするか。まだ未決着
+          anchors: [a3]
+          status: open
+      not_agreed: [[a3]]
+      agreed_min: 1
+      agreed_max: 1
+      next: []
+      changed: [Section 6]

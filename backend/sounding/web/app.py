@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -37,7 +38,7 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "X-Frame-Options": "DENY",
 }
-OPEN_PATHS = ("/login", "/healthz")
+OPEN_PATHS = ("/login", "/healthz", "/readyz")
 OPEN_PREFIXES = ("/static/", "/feed/")  # the feed checks its own token
 
 
@@ -160,6 +161,25 @@ def create_app(
 
     @app.get("/healthz")
     def healthz() -> PlainTextResponse:
+        """Liveness only: the process answers. It does not touch the database (see /readyz)."""
+        return PlainTextResponse("ok")
+
+    ready_state = {"ok": True}  # log only when readiness changes, not on every healthcheck
+
+    @app.get("/readyz")
+    def readyz() -> PlainTextResponse:
+        """Readiness: the web's read-only role can read the database. 503 without details otherwise."""
+        try:
+            with session_factory() as s:
+                s.execute(text("SELECT 1 FROM sources LIMIT 1"))
+        except Exception as exc:  # noqa: BLE001 - any failure means "not ready"; the type name only
+            if ready_state["ok"]:
+                log.warning("readyz: database not readable (%s)", type(exc).__name__)
+            ready_state["ok"] = False
+            return PlainTextResponse("not ready", status_code=503)
+        if not ready_state["ok"]:
+            log.info("readyz: database readable again")
+        ready_state["ok"] = True
         return PlainTextResponse("ok")
 
     @app.get("/feed/{token}.atom")

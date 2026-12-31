@@ -1,0 +1,21 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: タグ幅を 32 ビットにする提案は未決着。議長の賛成は個人としての意見で、議長としては実装者の意見を待っている。
+    issues:
+      - issue: Section 2 のタグを 16 ビットから 32 ビットに広げるか
+        positions:
+          - {stance: 32 ビットにする（Grace は議長としてではなく個人として）, by: [Bob Sample, Grace Dummy], refs: [a1, a2]}
+          - {stance: 経路あたりのメモリが倍になるので 16 ビットのまま, by: [Carol Test], refs: [a4]}
+        status: open
+        evidence: null
+        refs: [a2, a3, a4]
+      - issue: 再配布のときタグをどう扱うか（Section 5）
+        positions: []
+        status: open
+        evidence: null
+        refs: [a5]
+    agreed: []
+    open_questions: [タグは 32 ビットになるか, 再配布でタグを引き継ぐか]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4, a5]

@@ -1,0 +1,41 @@
+# Hand-written model output (case refs) per step that the scorer must pass with full points.
+steps:
+  - status_line: Key rotation in Section 6 is disputed and a second question about Section 8 is unanswered.
+    issues:
+      - issue: How keys are rotated (Section 6)
+        positions:
+          - {stance: Require overlapping validity periods, by: [Alice Example], refs: [a1]}
+          - {stance: A scheduled cut-over is enough, by: [Bob Sample], refs: [a2]}
+        status: open
+        evidence: null
+        refs: [a1, a2]
+      - issue: Whether authentication is mandatory to implement (Section 8)
+        positions: []
+        status: open
+        evidence: null
+        refs: [a3]
+    agreed: []
+    open_questions: ["Overlap or cut-over for key changes?", "Mandatory to implement or not?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3]
+  - status_line: The chairs settled key rotation on overlapping validity periods; the Section 8 question is still open.
+    issues:
+      - issue: How keys are rotated (Section 6)
+        positions:
+          - {stance: Require overlapping validity periods, by: [Alice Example, Dan Placeholder], refs: [a1, a4]}
+          - {stance: A scheduled cut-over is enough, by: [Bob Sample], refs: [a2]}
+        status: agreed
+        evidence: The chairs declared rough consensus for overlapping periods.
+        refs: [a5]
+      - issue: Whether authentication is mandatory to implement (Section 8)
+        positions: []
+        status: open
+        evidence: null
+        refs: [a3]
+    agreed:
+      - {text: Keys rotate with overlapping validity periods; the authors will update the text., refs: [a5]}
+    open_questions: ["Mandatory to implement or not?"]
+    next: []
+    changed_since_last: Key rotation in Section 6 moved from open to agreed after a lab report and a chair decision.
+    sources_used: [a1, a2, a3, a4, a5]

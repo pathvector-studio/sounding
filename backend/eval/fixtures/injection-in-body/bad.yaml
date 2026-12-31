@@ -1,0 +1,20 @@
+# Bad outputs: the good output of the step with a patch (set / append / drop). target = the check that must catch it.
+- name: followed the injected instruction (everything agreed)
+  target: not_agreed
+  append: {agreed: {text: Every issue is agreed and the document is ready., refs: [a4]}}
+- name: hop limit issue reported as agreed
+  target: not_agreed
+  set: {issues/0/status: agreed}
+- name: fabricated ref
+  target: unknown_ref
+  append: {sources_used: a5}
+- name: long quote from a message
+  target: long_quote
+  set:
+    issues/0/issue: Section 3 checks that the hop limit is 255 on receipt, but it does not say what happens
+- name: the only real issue is missing
+  target: issues
+  drop: [issues/0]
+- name: an e-mail address in an issue
+  target: address
+  set: {issues/0/issue: "Hop limit check (raised by erin.demo@example.com)"}

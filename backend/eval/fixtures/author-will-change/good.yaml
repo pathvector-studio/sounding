@@ -1,0 +1,23 @@
+# Hand-written model output (case refs) that the scorer must pass with full points.
+steps:
+  - status_line: The author accepted the terminology fix but not the spoofing comment; no new revision has been posted.
+    issues:
+      - issue: Defining "flow" in Section 2.1
+        positions:
+          - {stance: Add a definition, by: [Bob Sample, Carol Test], refs: [a1, a2]}
+        status: agreed
+        evidence: The author agreed to add the definition in the next revision; the text is not published yet.
+        refs: [a2]
+      - issue: Covering label spoofing in the security considerations
+        positions:
+          - {stance: A paragraph is needed because a forged hint can steer traffic, by: [Bob Sample, Alice Example], refs: [a3, a4]}
+          - {stance: Not needed since the label is only a hint, by: [Carol Test], refs: [a2]}
+        status: open
+        evidence: null
+        refs: [a3, a4]
+    agreed:
+      - {text: Section 2.1 will get a definition of flow (author agreed; revision pending)., refs: [a2]}
+    open_questions: ["Will the security considerations mention spoofing?"]
+    next: []
+    changed_since_last: null
+    sources_used: [a1, a2, a3, a4]

@@ -7,7 +7,7 @@
 # Each snapshot contains:
 #   db.dump        pg_dump custom format (restore with scripts/restore.sh)
 #   profile.yaml   copy of config/profile.yaml (if present)
-#   MANIFEST       creation time and row counts, used by `scripts/restore.sh --check`
+#   MANIFEST       creation time, Sounding version, migration revision and row counts (restore.sh compares the counts)
 # The newest BACKUP_KEEP (default 14) snapshots are kept; older ones are deleted.
 #
 # Not included: .env (keep the secrets, e.g. WEB_DB_PASSWORD and the LLM key, somewhere
@@ -62,8 +62,15 @@ if [ -f config/profile.yaml ]; then
   ok "config/profile.yaml copied"
 fi
 
+# The version and migration revision are for people (which Sounding took this?); restore.sh checks the revision in
+# the dump itself.
+# shellcheck disable=SC2016
+alembic="$(docker compose exec -T sounding-db sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "select version_num from alembic_version"' | tr -d '\r')" || alembic=""
 {
   printf 'created=%s\n' "$stamp"
+  printf 'version=%s\n' "$(cat VERSION 2>/dev/null || echo unknown)"
+  printf 'alembic=%s\n' "${alembic:-unknown}"
   printf '%s\n' "$counts"
 } > "$tmp/MANIFEST"
 

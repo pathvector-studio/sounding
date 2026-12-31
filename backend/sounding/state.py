@@ -28,6 +28,7 @@ with the code and nothing stored; only programming errors propagate.
 ``STATE_PROMPT_VERSION``: bump when ``SYSTEM_GENERIC``, a fragment, ``STATE_SCHEMA`` or the user
 prompt layout changes in a way that changes outputs (it is part of the llm_calls reuse hash, so a
 bump makes old cached results unusable on purpose). Stored states keep the version they were made with.
+A test enforces this: add the new version to ``KNOWN_FINGERPRINTS`` in ``sounding/evalset.py``.
 """
 
 from __future__ import annotations

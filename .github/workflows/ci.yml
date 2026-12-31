@@ -83,6 +83,7 @@ jobs:
       - run: uv sync --frozen
       - name: Run tests (integration tests must not be skipped; includes the models-vs-migration check)
         run: |
+          set -o pipefail  # the default shell is bash -e: without this, tee's exit status hides a failing pytest
           uv run pytest -q -rs -p no:cacheprovider | tee pytest.log
           if grep -qi "skipped" pytest.log; then echo "::error::tests were skipped"; exit 1; fi
 
@@ -92,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh
+      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh scripts/drill-restore-upgrade.sh
       - name: A prepare-only install writes the env file and the profile
         env:
           SOUNDING_DIR: ${{ runner.temp }}/sounding
