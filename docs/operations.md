@@ -12,7 +12,8 @@
 | `GET /healthz` | web のプロセスが応答する（DB は見ない） | DB の状態 |
 | `GET /readyz` | web の読み取り専用ロールで DB を読める。読めなければ `503 not ready`（詳細は返さない） | ジョブ・配信の成否 |
 | worker・web のログ | 失敗の行が `WARNING` / `ERROR` で出る（下の 3 章） | 古いログは消える（コンテナごとに 10 MB × 5 ファイル） |
-| `python -m sounding status` | 直近 10 件のジョブ（`job_runs`）、情報源ごとの件数、当日の LLM 費用、最後の要約・ダイジェスト、チャネルごとの最後の配信と短いエラー | DB が落ちているあいだのこと（記録できないので、ログにだけ出る） |
+| `python -m sounding --version` | 動いているイメージの版（`VERSION`）。web・worker のどちらでも `docker compose exec <サービス> python -m sounding --version` | DB・ジョブの状態 |
+| `python -m sounding status` | 先頭の `version` 行に動いている版、直近 10 件のジョブ（`job_runs`）、情報源ごとの件数、当日の LLM 費用、最後の要約・ダイジェスト、チャネルごとの最後の配信と短いエラー | DB が落ちているあいだのこと（記録できないので、ログにだけ出る） |
 | 状態ページ `/status`・`/api/status`（ログインが要る） | ジョブごとの最後の成功・最後の失敗とエラー、情報源、配信、LLM 費用 | 同上 |
 | ダイジェストの「健康状態」（Health） | その期間に失敗したジョブ（`job_failed`）、予算で止めた要約（`budget_skipped`）、LLM が無効（`llm_disabled`）。**ダイジェストが届けば、失敗も一緒に届く** | ダイジェストそのものの配信の失敗。配信チャネルが 1 つだけでそれが失敗すると、「届かない」ことだけが手がかりになる |
 
