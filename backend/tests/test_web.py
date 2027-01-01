@@ -199,6 +199,42 @@ def test_status_page_and_api_show_deliveries_without_secrets(seeded, session, tm
     assert set(api["webhook"]) == {"channel", "status", "digest_id", "attempts", "last_attempt_at", "error", "gave_up"}
 
 
+def test_failed_delivery_stays_listed_after_a_later_success(seeded, session, tmp_path):
+    """The per-channel table shows only the newest delivery; a failure behind a later success is still listed."""
+    from sounding.models import Delivery
+
+    c = client(tmp_path, login=True)
+    assert c.get("/api/status").json()["failed_deliveries"] == [] and "Failed deliveries" not in c.get("/status").text
+    old = seeded["digest"]
+    newer = Digest(period_start=END, period_end=END + timedelta(hours=24), language="en",
+                   body_json={"period": {}, "counts": {}}, created_at=NOW + timedelta(days=1))
+    session.add(newer)
+    session.flush()
+    session.add_all([
+        Delivery(digest_id=old, channel="webhook", status="failed", attempts=2, last_attempt_at=NOW, error="http_500"),
+        Delivery(digest_id=old, channel="email", status="sent", attempts=1, last_attempt_at=NOW),
+        Delivery(digest_id=newer.id, channel="webhook", status="sent", attempts=1, last_attempt_at=NOW + timedelta(days=1)),
+        Delivery(digest_id=newer.id, channel="email", status="failed", attempts=1, last_attempt_at=NOW + timedelta(days=1), error="smtp_timeout"),
+    ])
+    session.commit()
+
+    info = c.get("/api/status").json()
+    latest = {d["channel"]: d for d in info["deliveries"]}
+    assert latest["webhook"]["status"] == "sent" and latest["webhook"]["digest_id"] == newer.id  # the old failure is not here
+    failed = info["failed_deliveries"]
+    assert [(d["digest_id"], d["channel"], d["error"], d["gave_up"]) for d in failed] == [
+        (newer.id, "email", "smtp_timeout", False), (old, "webhook", "http_500", True),  # newest first; sent rows are not listed
+    ]
+    page = c.get("/status").text
+    assert "Failed deliveries" in page and "http_500" in page and f'href="/digests/{old}"' in page
+    assert "hooks.example" not in page and not ADDR.search(page)
+
+    # Once resent, the row leaves the list (same row, status becomes sent)
+    session.query(Delivery).filter_by(digest_id=old, channel="webhook").update({"status": "sent", "error": None, "attempts": 3})
+    session.commit()
+    assert [d["channel"] for d in c.get("/api/status").json()["failed_deliveries"]] == ["email"]
+
+
 def test_api_json_shapes(seeded, tmp_path):
     c = client(tmp_path, login=True)
     lst = c.get("/api/digests").json()

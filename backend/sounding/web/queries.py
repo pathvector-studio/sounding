@@ -23,10 +23,19 @@ from sounding.text import mask_addresses
 PAGE_SIZE = 30
 RECENT_SELECTION_DIGESTS = 10
 KNOWN_JOBS = ("fetch", "retention", "summarize", "digest")
+FAILED_DELIVERIES_SHOWN = 20
 
 
 def _iso(dt: datetime | None) -> str | None:
     return None if dt is None else dt.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def _delivery_row(d: Delivery) -> dict[str, Any]:
+    return {
+        "channel": d.channel, "status": d.status, "digest_id": d.digest_id, "attempts": d.attempts,
+        "last_attempt_at": _iso(d.last_attempt_at), "error": d.error,  # a fixed token; never the URL or an address
+        "gave_up": gave_up(d.status, d.attempts),  # failed and the automatic retry is over
+    }
 
 
 # --- digests ------------------------------------------------------------------------------------
@@ -161,20 +170,17 @@ def status_info(session: Session, settings: Settings, atom_url: str) -> dict[str
     budget = settings.llm_daily_budget_usd
     calls = calls_today(session, settings.tz)
     last = session.scalar(select(Digest).where(_built()).order_by(Digest.period_end.desc(), Digest.id.desc()).limit(1))
+    newest_first = (Delivery.last_attempt_at.desc().nulls_last(), Delivery.id.desc())
     deliveries = []
     for channel in session.scalars(select(Delivery.channel).distinct().order_by(Delivery.channel)):
-        d = session.scalar(
-            select(Delivery).where(Delivery.channel == channel)
-            .order_by(Delivery.last_attempt_at.desc().nulls_last(), Delivery.id.desc()).limit(1)
-        )
-        deliveries.append({
-            "channel": channel, "status": d.status, "digest_id": d.digest_id, "attempts": d.attempts,
-            "last_attempt_at": _iso(d.last_attempt_at), "error": d.error,  # a fixed token; never the URL or an address
-            "gave_up": gave_up(d.status, d.attempts),  # failed and the automatic retry is over
-        })
+        d = session.scalar(select(Delivery).where(Delivery.channel == channel).order_by(*newest_first).limit(1))
+        deliveries.append(_delivery_row(d))
+    # Every delivery still failed (not resent since), so one hidden behind a later success is not lost from view.
+    failed = session.scalars(select(Delivery).where(Delivery.status == "failed").order_by(*newest_first).limit(FAILED_DELIVERIES_SHOWN)).all()
     return {
         "jobs": jobs,
         "deliveries": deliveries,
+        "failed_deliveries": [_delivery_row(d) for d in failed],
         "sources": sources,
         "llm": {
             "provider": settings.llm_provider, "tz": settings.tz,
