@@ -611,6 +611,51 @@ def test_errors_that_may_have_landed_or_are_permanent_are_not_retried_in_the_sam
     assert rep.delivery == f"webhook=failed({code})" and h.n == 1 and no_pause == []
 
 
+def test_smtp_auth_failure_is_not_retried_in_the_run_and_gives_up_after_the_limit(session, sf, monkeypatch, no_pause, caplog):
+    """Wrong SMTP credentials are a setting, not a passing fault: no in-run retry (unlike connect_error), one retry on
+    the next run (the operator may have fixed .env meanwhile), then no more automatic tries; status names the cause."""
+    srv = FakeSMTP(auth_ok=False)
+    monkeypatch.setattr(deliver, "_open_smtp", lambda *a: NoTLSSMTP("127.0.0.1", srv.port, timeout=5))
+    s = cfg(delivery_channels="web,email,atom")
+    try:
+        first = run(sf, s)
+        assert first.delivery == "email=failed(smtp_auth_failed)"
+        assert len(srv.auth) == 1 and no_pause == [] and srv.messages == []  # one login, no pause, nothing sent
+        second = run(sf, s, now=NOW + timedelta(days=1))  # the first digest once more, plus the new digest
+        assert second.delivery == f"email=failed(smtp_auth_failed); retried digest {first.digest_id}: email=failed(smtp_auth_failed)"
+        assert len(srv.auth) == 3 and no_pause == [] and srv.messages == []
+        run(sf, s, now=NOW + timedelta(days=2))  # the first digest is not tried again; the second once more; a new one
+        assert len(srv.auth) == 5
+    finally:
+        srv.close()
+    r = rows(session)
+    assert (r[(first.digest_id, "email")].status, r[(first.digest_id, "email")].attempts) == ("failed", 2)
+    assert all(d.error == "smtp_auth_failed" for d in r.values())
+    assert not any("trying once more" in m for m in caplog.messages)
+    assert any("smtp_auth_failed" in m and "no more automatic retries" in m for m in caplog.messages)
+    out = format_status(session, s)
+    assert "error=smtp_auth_failed" in out and "no more automatic retries" in out
+    for secret in SECRETS:
+        assert secret not in out and secret not in caplog.text
+
+
+def test_smtp_connect_failure_is_tried_once_more_in_the_same_run(session, sf, smtp, monkeypatch, no_pause):
+    """The contrast: a refused connection reached no server, so the same run tries once more and the digest lands."""
+    opener = deliver._open_smtp  # the `smtp` fixture's opener (it talks to the fake server)
+    calls = iter([ConnectionRefusedError("refused smtp.example.com")])
+
+    def flaky(*a):
+        err = next(calls, None)
+        if err is not None:
+            raise err
+        return opener(*a)
+
+    monkeypatch.setattr(deliver, "_open_smtp", flaky)
+    rep = run(sf, cfg(delivery_channels="web,email,atom"))
+    assert rep.delivery == "email=sent" and len(smtp.messages) == 1 and no_pause == [deliver.TRANSIENT_RETRY_SECONDS]
+    assert rows(session)[(rep.digest_id, "email")].attempts == 1
+
+
 def test_a_channel_being_sent_elsewhere_is_not_sent_again(session, sf, hook, capsys, cli_env):
     """Another process (e.g. the worker's digest job) holds the row while it sends: this one sends nothing."""
     d = mkdigest(session)
