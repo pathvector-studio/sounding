@@ -124,7 +124,7 @@ LLM が `none` のままだと、会話は件名とリンクに「（まだ要�
 
 `install.sh` をもう一度実行します（`curl -sSL https://sounding.storydrift.dev/install.sh | bash`、または `~/sounding/install.sh`）。最新のリリースタグに checkout を進めてイメージを作り直します。手元の変更があれば何もせず止まり、`.env` と `config/profile.yaml` には触りません。更新の前に `scripts/backup.sh` でバックアップを取ってください（「バックアップと復元」）。DB の migration は前へ進むだけで、戻せません。戻したいときはバックアップから復元します（下の「前の版に戻す」）。リリースごとに `.env` へ足す値があれば、[CHANGELOG.md](CHANGELOG.md) の Upgrade notes に書きます。
 
-更新のあとに確かめること：`cat VERSION` が新しい版、`docker compose ps` で 3 つとも `healthy`、`docker compose exec sounding-worker python -m sounding status` の `recent job_runs` に `failed` がないこと。worker が `unhealthy` のまま・再起動を繰り返すときは `docker compose logs --tail 50 sounding-worker` で migration のエラーを見ます（[docs/operations.md](docs/operations.md) 5 章）。
+更新のあとに確かめること：`cat VERSION` と動いているコンテナの版（`docker compose exec sounding-web python -m sounding --version`）がどちらも新しい版、`docker compose ps` で 3 つとも `healthy`、`docker compose exec sounding-worker python -m sounding status` の `recent job_runs` に `failed` がないこと。worker が `unhealthy` のまま・再起動を繰り返すときは `docker compose logs --tail 50 sounding-worker` で migration のエラーを見ます（[docs/operations.md](docs/operations.md) 5 章）。
 
 **前の版に戻す**（更新前に取ったスナップショットが要る。それより後のデータは失われる）：
 

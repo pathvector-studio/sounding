@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from sounding.config import Settings
 from sounding.models import Conversation, Event, Item, JobRun, Source
+from sounding.version import app_version
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 RECENT_JOB_RUNS = 10
@@ -141,6 +142,7 @@ def format_delivery_status(session: Session, settings: Settings) -> list[str]:
 def cmd_status(_args: argparse.Namespace) -> int:
     from sounding.db import session_scope
 
+    print(f"version {app_version()}")
     with session_scope() as session:
         print(format_status(session))
     return 0
@@ -355,6 +357,7 @@ def cmd_hash_password(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m sounding")
+    parser.add_argument("--version", action="version", version=f"Sounding {app_version()}")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("migrate", help="alembic upgrade head").set_defaults(func=cmd_migrate)
     sub.add_parser("status", help="recent job_runs and per-source counts").set_defaults(func=cmd_status)

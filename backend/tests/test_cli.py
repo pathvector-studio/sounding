@@ -1,6 +1,10 @@
 from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
 
 from sounding.cli import format_status, main
+from sounding.version import app_version
 from sounding.models import Item, JobRun, Source
 
 
@@ -22,11 +26,28 @@ def test_status_counts(session):
     assert "fetch source=" in out and "ok" in out
 
 
-def test_migrate_and_status_commands(infra, capsys):
+def test_migrate_and_status_commands(infra, capsys, monkeypatch):
+    monkeypatch.setenv("SOUNDING_VERSION", "9.9.9")
     assert main(["migrate"]) == 0
     assert main(["status"]) == 0
     out = capsys.readouterr().out
     assert "migrated to head" in out and "recent job_runs:" in out
+    assert "version 9.9.9\n" in out
+
+
+def test_version_flag(capsys, monkeypatch):
+    monkeypatch.setenv("SOUNDING_VERSION", "9.9.9")
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out == "Sounding 9.9.9\n"
+
+
+def test_version_defaults_to_repo_version_file(monkeypatch):
+    """Without SOUNDING_VERSION it is the repo root VERSION (the single source, RELEASING.md)."""
+    monkeypatch.delenv("SOUNDING_VERSION", raising=False)
+    repo_version = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
+    assert app_version() == repo_version
 
 
 def test_sources_and_fetch_commands(infra, session, tmp_path, monkeypatch, capsys):
