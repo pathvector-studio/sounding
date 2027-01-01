@@ -13,10 +13,8 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-import os
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
 from time import struct_time
 from typing import Any, ClassVar
 from urllib.parse import urljoin, urlsplit
@@ -29,6 +27,7 @@ from sounding.identity import display_name_for
 from sounding.models import Source
 from sounding.sources.base import FetchResult, Item, SourceError
 from sounding.text import html_to_text
+from sounding.version import app_version
 
 log = logging.getLogger(__name__)
 
@@ -36,24 +35,6 @@ MAX_REDIRECTS = 5
 MAX_BODY_BYTES = 5 * 1024 * 1024
 REPO_URL = "https://github.com/pathvector-studio/sounding"
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
-
-
-def app_version() -> str:
-    """``SOUNDING_VERSION`` if set, else the ``VERSION`` file next to the package or at the repo
-    root (the Docker image copies only ``backend/``, so there it is "dev" unless the file or the
-    variable is provided), else "dev"."""
-    env = os.environ.get("SOUNDING_VERSION", "").strip()
-    if env:
-        return env
-    here = Path(__file__).resolve()
-    for base in (here.parents[2], here.parents[3]):  # <app>/VERSION, <repo>/VERSION
-        try:
-            text = (base / "VERSION").read_text(encoding="utf-8").strip()
-        except (OSError, IndexError, UnicodeDecodeError):
-            continue
-        if text and len(text) <= 40 and text.isprintable():
-            return text
-    return "dev"
 
 
 def user_agent(settings: Settings) -> str:
