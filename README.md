@@ -1,8 +1,10 @@
 # Sounding
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/storydrift)
+
 > 一次情報の「議論の現在地」を測る、技術者向けのセルフホスト型ダイジェスト。
 
-**In English:** Sounding is a self-hosted daily digest for network engineers. It fetches the IETF mailing lists and RSS / Atom feeds you choose, keeps what matches your interest profile, and summarizes, per thread, where the discussion stands (what is contested, what is agreed, what is still open), with links to the sources. It runs with Docker Compose on your machine and uses your own key for Anthropic, OpenAI or an OpenAI-compatible server set with `LLM_API_BASE` (the default sends nothing to an LLM). Preview release; the documentation is in Japanese. Overview in English: https://sounding.storydrift.dev/en/ — install: `curl -sSL https://sounding.storydrift.dev/install.sh | bash`. Security reports: [SECURITY.md](SECURITY.md). Questions and bugs: [GitHub Issues](https://github.com/pathvector-studio/sounding/issues). MIT licensed.
+**In English:** Sounding is a self-hosted daily digest for network engineers. It fetches the IETF mailing lists and RSS / Atom feeds you choose, keeps what matches your interest profile, and summarizes, per thread, where the discussion stands (what is contested, what is agreed, what is still open), with links to the sources. It runs with Docker Compose on your machine and uses your own key for Anthropic, OpenAI or an OpenAI-compatible server set with `LLM_API_BASE` (the default sends nothing to an LLM). Preview release; the documentation is in Japanese. Overview in English: https://sounding.storydrift.dev/en/ — install: `curl -sSL https://sounding.storydrift.dev/install.sh | bash`. Security reports: [SECURITY.md](SECURITY.md). Questions and bugs: [GitHub Issues](https://github.com/pathvector-studio/sounding/issues). MIT licensed; you can support it through [GitHub Sponsors](https://github.com/sponsors/storydrift).
 
 ## 名前について
 
@@ -360,6 +362,10 @@ uv run python -m sounding.evalset run                # 実モデルで実行（�
 ../scripts/eval-run.sh --fake good                    # キーなしの予行（使い捨ての DB を立てて消す。何も送らない）
 ```
 `run` は使い捨ての PostgreSQL（空のもの）を `EVAL_DATABASE_URL` で指定し、`--budget-usd`（既定 2）で止まる。結果は `eval/runs/<版数>/<モデル>.json`。**`run` はケースを LLM 事業者に送り、費用がかかる**。キーの扱いと手順は [docs/eval-run.md](docs/eval-run.md)。
+
+## 支援する
+
+Sounding は無料の MIT ライセンスのソフトウェアで、一人で作って保守しています。役に立っていたら、[GitHub Sponsors](https://github.com/sponsors/storydrift) で支援できます。支援は保守とセキュリティ修正、リリースの確認に使う環境の費用に充てます。
 
 ## ライセンス
 
