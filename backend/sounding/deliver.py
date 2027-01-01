@@ -41,7 +41,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from sounding.config import Settings
-from sounding.digest import EVENT_LABELS, _TEXT, _lang, _when, render_digest_text
+from sounding.digest import EVENT_LABELS, _TEXT, _lang, _when, quiet_text_key, render_digest_text
 from sounding.models import Delivery, Digest
 from sounding.safe import clean_body, clean_url
 
@@ -140,7 +140,7 @@ def render_digest_html(body: dict[str, Any], language: str) -> str:
         out += [f"<li>{e(t.get(h['kind'], h['kind']).format(d=h.get('detail', '')))}</li>" for h in body["health"]]
         out.append("</ul>")
     if body.get("quiet"):
-        out.append(f"<p>{e(t['quiet'])}</p>")
+        out.append(f"<p>{e(t[quiet_text_key(body)])}</p>")
     if body.get("conversations"):
         out.append(f"<h2>{e(t['conversations'])}</h2>")
         for c in body["conversations"]:
@@ -284,7 +284,7 @@ def build_webhook_message(settings: Settings, body: dict[str, Any], language: st
     for h in body.get("health") or []:
         head.append("! " + _shorten(t.get(h["kind"], h["kind"]).format(d=h.get("detail", "")), 140))
     if body.get("quiet"):
-        head.append(t["quiet"])
+        head.append(t[quiet_text_key(body)])
     counts = body.get("counts") or {}
     n_events = counts.get("events_total", len(body.get("events") or []))
     n_items = len(body.get("items") or [])

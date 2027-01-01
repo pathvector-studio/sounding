@@ -61,6 +61,13 @@ def add_state(session, cid, *, version=1, language="en", status_line="WGLC in pr
     session.commit()
 
 
+def fetched_ok(session, *sources, at=END - timedelta(hours=1)):
+    """A successful fetch of each source inside the default period (else health has sources_not_fetched)."""
+    for src in sources:
+        session.add(JobRun(job="fetch", source_id=src.id, started_at=at, status="ok", counts={"new": 0}))
+    session.commit()
+
+
 def add_event(session, src, item, kind, ref, hours=0.0):
     session.add(Event(
         source_id=src.id, item_id=item.id, conversation_id=item.conversation_id, kind=kind, ref=ref,
@@ -165,6 +172,7 @@ def test_llm_none_has_health_entry_and_still_lists_items_by_rule(session, sf):
     feed = mksrc(session, "rss", "https://blog.example.com/feed")
     post(session, feed, "RPKI deployment report")
     post(session, feed, "Something borderline")  # needs the LLM; none -> excluded
+    fetched_ok(session, feed)
     body = build(sf, profile=prof(keywords={"include": ["rpki"]}), client=None).body
     assert [h["kind"] for h in body["health"]] == ["llm_disabled"]
     assert [i["title"] for i in body["items"]] == ["RPKI deployment report"]
@@ -175,6 +183,7 @@ def test_llm_none_has_health_entry_and_still_lists_items_by_rule(session, sf):
 def test_item_summary_present_with_client(session, sf):
     feed = mksrc(session, "rss", "https://blog.example.com/feed")
     post(session, feed, "RPKI deployment report")
+    fetched_ok(session, feed)
     body = build(sf, profile=prof(keywords={"include": ["rpki"]}), client=client_for(sf)).body
     assert body["health"] == []
     assert body["items"][0]["summary"] == "Short summary." and body["items"][0]["url"].startswith("https://blog.example.com/")
@@ -229,6 +238,33 @@ def test_quiet_day_is_a_digest(session, sf):
     assert "No activity" in render_digest_text(body, "en") and "動きがありませんでした" in render_digest_text(body, "ja")
     row = session.scalar(select(Digest))
     assert row.body_json["quiet"] is True
+
+
+def test_quiet_day_with_fetch_ok_reads_normal(session, sf):
+    fetched_ok(session, mksrc(session, "ietf_mail", "sidrops"))
+    body = build(sf, client=client_for(sf)).body
+    assert body["quiet"] is True and body["health"] == [] and body["counts"]["sources_not_fetched"] == 0
+    assert "the digest ran normally" in render_digest_text(body, "en")
+
+
+@pytest.mark.parametrize("runs", [
+    [],  # no fetch ran in the period (or only before it)
+    [("failed", 3), ("failed", 9), ("skipped", 15), ("ok", 30)],  # every fetch in the period failed or was skipped
+])
+def test_quiet_day_without_a_successful_fetch_is_not_called_normal(session, sf, runs):
+    wg = mksrc(session, "ietf_mail", "sidrops")
+    feed = mksrc(session, "rss", "https://blog.example.com/feed")
+    mksrc(session, "rss", "https://old.example.com/feed", enabled=False)  # disabled: not counted
+    fetched_ok(session, feed)
+    for status, hours in runs:
+        session.add(JobRun(job="fetch", source_id=wg.id, started_at=END - timedelta(hours=hours), status=status, error="x"))
+    session.commit()
+    body = build(sf, client=client_for(sf)).body
+    assert body["quiet"] is True and body["counts"]["sources_not_fetched"] == 1
+    assert {"kind": "sources_not_fetched", "detail": "1"} in body["health"]
+    en, ja = render_digest_text(body, "en"), render_digest_text(body, "ja")
+    assert "1 source(s) had no successful fetch" in en and "may be missing activity" in en and "ran normally" not in en
+    assert "取得できていません" in ja and "取りこぼしている可能性" in ja and "正常に動いています" not in ja
 
 
 def test_no_body_text_or_address_in_body_json(session, sf):

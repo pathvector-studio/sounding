@@ -16,11 +16,14 @@ LABELS: dict[str, dict[str, Any]] = {
         "digest": "Digest", "period": "Period", "language": "Language", "created": "Created", "all_digests": "All digests",
         "health": "Health", "conversations": "Active conversations", "events": "Procedural updates", "articles": "Related articles",
         "quiet": "No activity in this period (the digest ran normally).",
+        "quiet_unverified": "Nothing new was found, but some sources were not fetched successfully in this period (see Health): "
+                            "this digest may be missing activity.",
         "new_messages": "{n} new", "changed": "Changed since last", "no_state": "(no summary yet)",
         "participants": "Participants", "details": "Details", "latest_message": "Latest message", "open_source": "Open",
         "health_msg": {
             "job_failed": "Job failed: {d}", "budget_skipped": "{d} conversation(s) not summarized: daily LLM budget exceeded",
             "llm_disabled": "LLM is disabled (LLM_PROVIDER=none): no summaries were made",
+            "sources_not_fetched": "{d} source(s) had no successful fetch in this period",
         },
         "prev": "Newer", "next_page": "Older", "no_digests": "No digests yet.",
         "conversation": "Conversation", "mailing_list": "List", "messages": "messages", "first": "First message", "last": "Last message",
@@ -52,11 +55,14 @@ LABELS: dict[str, dict[str, Any]] = {
         "digest": "ダイジェスト", "period": "期間", "language": "言語", "created": "作成", "all_digests": "ダイジェスト一覧",
         "health": "健康状態", "conversations": "動きがあった会話", "events": "手続きの更新", "articles": "関連記事",
         "quiet": "この期間は動きがありませんでした（ダイジェストは正常に動いています）。",
+        "quiet_unverified": "新着は見つかりませんでしたが、この期間に取得できなかった情報源があります（健康状態を参照）。"
+                            "動きを取りこぼしている可能性があります。",
         "new_messages": "新着 {n} 件", "changed": "前回から", "no_state": "（まだ要約なし）",
         "participants": "参加者", "details": "詳細", "latest_message": "最新のメッセージ", "open_source": "開く",
         "health_msg": {
             "job_failed": "ジョブが失敗: {d}", "budget_skipped": "{d} 件の会話を要約していません（LLM の日次予算超過）",
             "llm_disabled": "LLM が無効です（LLM_PROVIDER=none）。要約は作られていません",
+            "sources_not_fetched": "{d} 件の情報源をこの期間に取得できていません",
         },
         "prev": "新しい方", "next_page": "古い方", "no_digests": "まだダイジェストがありません。",
         "conversation": "会話", "mailing_list": "リスト", "messages": "件", "first": "最初のメッセージ", "last": "最新のメッセージ",

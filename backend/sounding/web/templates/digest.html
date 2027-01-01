@@ -19,7 +19,7 @@
 </section>
 {% endif %}
 
-{% if b.quiet %}<p class="empty">{{ t.quiet }}</p>{% endif %}
+{% if b.quiet %}<p class="empty">{{ t.quiet_unverified if (b.counts or {}).get("sources_not_fetched") else t.quiet }}</p>{% endif %}
 
 {% if b.conversations %}
 <section>

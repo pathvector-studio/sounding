@@ -428,6 +428,19 @@ def test_webhook_message_japanese_and_quiet():
     assert "Sounding ダイジェスト" in m and "動きがありませんでした" in m and m.endswith("/digests/2")
 
 
+def test_quiet_without_successful_fetch_is_not_called_normal_in_email_and_webhook():
+    body = body_with(0)
+    body.update(quiet=True, events=[], items=[], health=[{"kind": "sources_not_fetched", "detail": "2"}])
+    body["counts"] = {"sources_not_fetched": 2}
+    m = build_webhook_message(cfg(), body, "en", 3)
+    assert "2 source(s) had no successful fetch" in m and "may be missing activity" in m and "ran normally" not in m
+    em = build_email(cfg(), body, "ja", 3)
+    plain = em.get_body(preferencelist=("plain",)).get_content()
+    html_part = em.get_body(preferencelist=("html",)).get_content()
+    for part in (plain, html_part):
+        assert "取りこぼしている可能性" in part and "2 件の情報源" in part and "正常に動いています" not in part
+
+
 @pytest.mark.parametrize("url,keys", [
     (DISCORD, {"content", "allowed_mentions"}), (SLACK, {"text"}), (WEBHOOK, {"content", "text"}),
 ])
