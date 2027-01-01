@@ -15,10 +15,10 @@ scripts/smoke-fresh-install.sh --keep     # 終わっても消さない（消し
 | 段 | 中身 | 確かめること |
 |---|---|---|
 | 1 | 一時ディレクトリに `install.sh`（`SOUNDING_NO_START=1`、非対話） | `.env` ができ、`LLM_PROVIDER=none`・`FETCH_CONTACT` は空・`COMPOSE_PROJECT_NAME` がインスタンス名 |
-| — | 合成のプロファイル（フィードなし、IETF なし）を書き、`.env` に `DELIVERY_CHANNELS=web,atom,webhook` を書き、`WEBHOOK_URL` を使い捨てコンテナの中の受け手（127.0.0.1 の 18765 番）に向ける | — |
+| — | 合成のプロファイル（フィードなし、IETF なし）を書き、`.env` を `DELIVERY_CHANNELS=web,atom`（webhook なし）にする。常駐の worker が止める前の分の境目でダイジェストを作っても、webhook の失敗が残って段 4 で再送されないように | — |
 | 2 | `install.sh` をもう一度（既存の `.env`・プロファイルはそのまま、ビルドして `up --wait`） | 3 つのコンテナが healthy |
 | 3 | ホストから `GET /healthz` | `ok` |
-| — | 常駐の worker を止め、プロファイルのフィードを合成フィードに替える | 以降の取得と送信はスクリプトのものだけ |
+| — | 常駐の worker を止め、`.env` を `DELIVERY_CHANNELS=web,atom,webhook` にして `WEBHOOK_URL` を使い捨てコンテナの中の受け手（127.0.0.1 の 18765 番）に向け、プロファイルのフィードを合成フィードに替える | 以降の取得と送信はスクリプトのものだけ |
 | 4 | 使い捨ての worker コンテナ（`docker compose run`）の中で、合成 RSS と webhook の受け手を 127.0.0.1 に立て、CLI を順に実行 | 下記 |
 | 5 | ホストから `GET /api/digests/<ID>` | 合成の記事が入っている |
 | 6 | `sounding status` | `delivery webhook: sent`（URL は出ない） |
