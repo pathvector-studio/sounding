@@ -56,7 +56,7 @@ ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新�
 
 | 行（例） | 意味 | 次に見るもの |
 |---|---|---|
-| `WARNING sounding.jobs: fetch failed for rss <URL>: connection_error` | その情報源の取得が失敗した（ほかの情報源は続く） | `python -m sounding sources`（`consecutive_failures`）。フィードの URL、外への接続 |
+| `WARNING sounding.jobs: fetch failed for rss <URL>: connection_error` | その情報源の取得が失敗した（ほかの情報源は続く）。RSS のトークン：`connection_error` / `timeout`（届かない）、`http_4xx` / `http_5xx`（フィードを消した・サーバーの障害。`http_3xx` は転送先の指定がない）、`too_many_redirects`（転送が 5 回を超えた・ループ）、`unsupported_url`（http/https 以外へ転送された）、`not_a_feed`（HTML のページが返った：ログイン・エラー・移転先のページ、ボット対策の確認ページなど。転送の先でも同じ）、`parse_error`（XML が壊れている・フィードの形式でない）、`response_too_large`（5 MiB 超） | `python -m sounding sources`（`consecutive_failures` と `error=`）。フィードの URL をブラウザで開き、移転していれば profile の URL を直す。失敗した情報源は取得できたことにならないので、その期間に何もなければダイジェストは「不完全かもしれない」と出る |
 | `WARNING sounding.jobs: source <kind> <key> has failed 3 times in a row` | 3 回続けて失敗 | 同上。IETF なら `FETCH_CONTACT` と IMAP への到達 |
 | `WARNING sounding.deliver: digest <id>: webhook delivery failed (<トークン>), attempts=<n>` | そのチャネルへの配信が失敗した。次のダイジェストの実行で 1 回だけ再送する（README「配信」） | 4 章 |
 | `ERROR sounding.deliver: digest <id>: webhook delivery failed (<トークン>), attempts=2: no more automatic retries; resend by hand: python -m sounding deliver --digest <id> --channel webhook` | 自動の再送も失敗した。**このチャネルはもう自動では送らない**。`status` の行と状態ページにも `no more automatic retries` が出る（`/api/status` では `gave_up: true`） | 4 章で原因を直し、行にあるコマンドで手で送る |
