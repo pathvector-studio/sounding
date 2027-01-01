@@ -760,6 +760,73 @@ def test_rebuild_does_not_reset_deliveries(session, sf, hook):
     assert rows(session)[(a.digest_id, "webhook")].attempts == 1 and hook.n == 1
 
 
+def test_a_failed_build_then_a_rerun_resends_nothing_and_repeats_no_item(session, sf, hook, smtp, monkeypatch):
+    """Digest A is sent; the build of the next period B fails half way and is run again. B starts where A ended, so
+    nothing of A reappears in B, A is not sent again, and B is sent once."""
+    from sounding import digest as dg
+    from test_select import post
+
+    wg = mksrc(session, "ietf_mail", "sidrops")
+    feed = mksrc(session, "rss", "https://blog.example.com/feed")
+    msg(session, wg, "[sidrops] thread of period A")
+    post(session, feed, "RPKI article of period A")
+    p, s = prof(keywords={"include": ["rpki"]}), cfg()
+    a = jobs.run_digest(sf, s, profile=p, now=NOW)
+    assert a.delivery == "email=sent webhook=sent" and hook.n == 1 and len(smtp.messages) == 1
+
+    msg(session, wg, "[sidrops] thread of period B", hours=12)
+    post(session, feed, "RPKI article of period B", fetched_hours=12)
+    real_select = dg.select_for_digest
+
+    def fail_after_selecting(*args, **kw):
+        real_select(*args, **kw)  # selections are written, then the build dies
+        raise RuntimeError("build crashed")
+
+    monkeypatch.setattr(dg, "select_for_digest", fail_after_selecting)
+    with pytest.raises(RuntimeError):
+        jobs.run_digest(sf, s, profile=p, now=NOW + timedelta(days=1))
+    session.expire_all()
+    assert session.scalar(select(func.count()).select_from(Digest)) == 1  # the half-built B was removed
+    monkeypatch.setattr(dg, "select_for_digest", real_select)
+
+    b = jobs.run_digest(sf, s, profile=p, now=NOW + timedelta(days=1))
+    assert b.digest_id != a.digest_id and not b.rebuilt
+    assert [c["subject"] for c in b.body["conversations"]] == ["[sidrops] thread of period B"]
+    assert [i["title"] for i in b.body["items"]] == ["RPKI article of period B"]
+    assert b.delivery == "email=sent webhook=sent"  # A is not retried: it was sent
+    assert hook.n == 2 and len(smtp.messages) == 2
+    again = jobs.run_digest(sf, s, profile=p, now=NOW + timedelta(days=1, hours=1))
+    assert again.rebuilt and again.delivery == "email=already_sent webhook=already_sent"
+    assert hook.n == 2 and len(smtp.messages) == 2
+    assert {(k[1], v.status, v.attempts) for k, v in rows(session).items()} == {
+        ("email", "sent", 1), ("webhook", "sent", 1),
+    }
+
+
+def test_a_crash_after_one_channel_was_sent_resends_only_the_other(session, sf, hook, smtp, monkeypatch):
+    """The delivery step dies after the email went out but before the webhook was sent (an error outside the
+    sender, so it is not recorded as a failed attempt). The rerun sends the webhook and not the email again."""
+    real_config_error = deliver.config_error
+
+    def crash_on_webhook(settings, channel):
+        if channel == "webhook":
+            raise RuntimeError("worker lost its database connection")
+        return real_config_error(settings, channel)
+
+    monkeypatch.setattr(deliver, "config_error", crash_on_webhook)
+    first = run(sf, cfg())
+    assert first.status == "ok" and first.delivery == "error(RuntimeError)"
+    assert len(smtp.messages) == 1 and hook.n == 0
+    r = rows(session)
+    assert (r[(first.digest_id, "email")].status, r[(first.digest_id, "email")].attempts) == ("sent", 1)
+    assert (r[(first.digest_id, "webhook")].status, r[(first.digest_id, "webhook")].attempts) == ("pending", 0)
+
+    monkeypatch.setattr(deliver, "config_error", real_config_error)
+    again = run(sf, cfg())
+    assert again.digest_id == first.digest_id and again.delivery == "email=already_sent webhook=sent"
+    assert len(smtp.messages) == 1 and hook.n == 1
+
+
 # --- CLI ---------------------------------------------------------------------------------------------
 
 @pytest.fixture
