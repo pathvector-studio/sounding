@@ -1,4 +1,5 @@
-"""Delivery (spec phase 3, R10/R11): email through a local fake SMTP server, webhook through httpx.MockTransport.
+"""Delivery (spec phase 3, R10/R11): email through a local fake SMTP server, webhook through httpx.MockTransport
+and through real local HTTP / HTTPS receivers on 127.0.0.1 (the HTTPS certificates come from a throwaway CA).
 
 Real Postgres. Nothing here connects to an external host.
 """
@@ -13,6 +14,7 @@ import logging
 import smtplib
 import socketserver
 import ssl
+import subprocess
 import threading
 from datetime import timedelta
 
@@ -43,6 +45,14 @@ BODY_MARKER = "ZZBODYMARKER the body of the message"
 @pytest.fixture
 def sf(session):
     return get_session_factory()
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch):
+    """The in-run retry of a transient error pauses; tests record the pauses instead of sleeping."""
+    pauses: list[float] = []
+    monkeypatch.setattr(deliver, "_sleep", pauses.append)
+    return pauses
 
 
 def cfg(**kw):
@@ -532,6 +542,79 @@ def test_retry_limit_is_two_attempts_and_a_window(session, sf, monkeypatch):
     assert rows(session)[(old.id, "webhook")].attempts == 1
 
 
+@pytest.mark.parametrize("first", [httpx.ConnectError("refused " + WEBHOOK), 429, 502, 503, 504])
+def test_transient_error_is_tried_once_more_in_the_same_run(session, sf, monkeypatch, no_pause, caplog, first):
+    h = use_hook(monkeypatch, first, 204)
+    rep = run(sf, webhook_cfg())
+    assert rep.delivery == "webhook=sent" and h.n == 2 and no_pause == [deliver.TRANSIENT_RETRY_SECONDS]
+    r = rows(session)[(rep.digest_id, "webhook")]
+    assert (r.status, r.attempts, r.error) == ("sent", 1, None)  # both tries are one attempt
+    assert any("trying once more" in m for m in caplog.messages) and not any("ZZHOOKTOKEN" in m for m in caplog.messages)
+
+
+def test_transient_error_twice_is_one_failed_attempt_and_retried_next_run(session, sf, monkeypatch, no_pause):
+    h = use_hook(monkeypatch, 503, 503, 204)
+    s = webhook_cfg()
+    first = run(sf, s)
+    assert first.delivery == "webhook=failed(http_503)" and h.n == 2 and len(no_pause) == 1
+    assert rows(session)[(first.digest_id, "webhook")].attempts == 1
+    second = run(sf, s)
+    assert second.delivery == "webhook=sent" and h.n == 3
+
+
+@pytest.mark.parametrize("first,code", [(500, "http_500"), (404, "http_404"), (httpx.ReadTimeout("slow"), "timeout")])
+def test_errors_that_may_have_landed_or_are_permanent_are_not_retried_in_the_same_run(session, sf, monkeypatch, no_pause, first, code):
+    h = use_hook(monkeypatch, first, 204)
+    rep = run(sf, webhook_cfg())
+    assert rep.delivery == f"webhook=failed({code})" and h.n == 1 and no_pause == []
+
+
+def test_a_channel_being_sent_elsewhere_is_not_sent_again(session, sf, hook, capsys, cli_env):
+    """Another process (e.g. the worker's digest job) holds the row while it sends: this one sends nothing."""
+    d = mkdigest(session)
+    session.add(Delivery(digest_id=d.id, channel="webhook", status="failed", attempts=1, error="http_500"))
+    session.commit()
+    s = webhook_cfg()
+    holder = sf()
+    try:
+        holder.execute(select(Delivery).where(Delivery.digest_id == d.id).with_for_update())  # the other sender
+        assert deliver_digest(sf, s, d.id) == "webhook=in_progress"
+        assert jobs.retry_failed(sf, s, mkdigest(session, days_ago=-1).id) == [f"digest {d.id}: webhook=in_progress"]
+        assert main(["deliver", "--digest", str(d.id), "--force"]) == 1
+        assert "webhook=in_progress" in capsys.readouterr().out
+        assert hook.n == 0
+    finally:
+        holder.rollback()
+        holder.close()
+    r = rows(session)[(d.id, "webhook")]
+    assert (r.status, r.attempts) == ("failed", 1)  # untouched
+    assert deliver_digest(sf, s, d.id) == "webhook=sent" and hook.n == 1  # once the lock is gone it is sent
+
+
+def test_concurrent_senders_send_a_new_channel_once(session, sf, monkeypatch):
+    """Two threads deliver the same digest at once; the slow receiver keeps the first one inside the send."""
+    d = mkdigest(session)
+    s = webhook_cfg()
+    entered, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    def slow_sender(*a):
+        calls.append(1)
+        entered.set()
+        release.wait(10)
+
+    monkeypatch.setitem(deliver.SENDERS, "webhook", slow_sender)
+    results: list[str] = []
+    t = threading.Thread(target=lambda: results.append(deliver_digest(sf, s, d.id)))
+    t.start()
+    assert entered.wait(10)
+    second = deliver_digest(sf, s, d.id)
+    release.set()
+    t.join(10)
+    assert second == "webhook=in_progress" and results == ["webhook=sent"] and len(calls) == 1
+    assert deliver_digest(sf, s, d.id) == "webhook=already_sent" and len(calls) == 1
+
+
 def test_channels_are_independent(session, sf, smtp, monkeypatch):
     use_hook(monkeypatch, 500)
     rep = run(sf, cfg())
@@ -637,7 +720,8 @@ def test_cli_deliver_manual_resend(session, sf, cli_env, monkeypatch, capsys):
 class LocalReceiver:
     """A real HTTP server on 127.0.0.1 that records each POST and answers from ``statuses`` (the last repeats)."""
 
-    def __init__(self, *statuses: int) -> None:
+    def __init__(self, *statuses: int, tls: tuple[str, str] | None = None) -> None:
+        """``tls`` is (certificate chain file, key file): the receiver then speaks HTTPS only."""
         import http.server
 
         self.statuses = list(statuses) or [204]
@@ -658,9 +742,17 @@ class LocalReceiver:
             def log_message(self, *a) -> None:
                 pass
 
+        # With TLS the handshake runs in accept(); a client that refuses the certificate makes accept() raise an
+        # SSLError (an OSError), which socketserver drops quietly. Such a client never gets to POST.
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
-        self.url = f"http://127.0.0.1:{self.port}/hook/ZZLOCALTOKEN-77c1"
+        scheme = "http"
+        if tls:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(*tls)
+            self.server.socket = ctx.wrap_socket(self.server.socket, server_side=True)
+            scheme = "https"
+        self.url = f"{scheme}://127.0.0.1:{self.port}/hook/ZZLOCALTOKEN-77c1"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self) -> None:
@@ -720,6 +812,115 @@ def test_real_webhook_unreachable_receiver_is_connect_error(session, sf, receive
     assert "delivery: webhook=failed(connect_error)" in out and "ZZLOCALTOKEN" not in out
 
 
+def _openssl(*args: str) -> None:
+    r = subprocess.run(["openssl", *args], capture_output=True, text=True)
+    assert r.returncode == 0, f"openssl {args[0]} failed: {r.stderr}"
+
+
+def make_test_ca(d, *, leaf_san: str) -> dict[str, str]:
+    """A throwaway CA and a server certificate signed by it, made with the openssl CLI (no new dependency).
+
+    Returns paths: ``ca`` (the CA certificate, for SSL_CERT_FILE), ``cert`` and ``key`` (for the receiver)."""
+    p = {k: str(d / f"{k}.pem") for k in ("ca", "ca_key", "cert", "key", "csr")}
+    ca_ext, leaf_ext = d / "ca.ext", d / "leaf.ext"
+    ca_ext.write_text(
+        "[req]\ndistinguished_name=dn\n[dn]\n"
+        "[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n"
+        "subjectKeyIdentifier=hash\n"
+    )
+    leaf_ext.write_text(
+        f"basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+        f"extendedKeyUsage=serverAuth\nsubjectAltName={leaf_san}\n"
+        "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+    )
+    _openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", p["ca_key"], "-out", p["ca"], "-days", "2",
+             "-subj", "/CN=Sounding test CA", "-config", str(ca_ext), "-extensions", "v3")
+    _openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", p["key"], "-out", p["csr"],
+             "-subj", "/CN=sounding test receiver", "-config", str(ca_ext))
+    _openssl("x509", "-req", "-in", p["csr"], "-CA", p["ca"], "-CAkey", p["ca_key"], "-CAcreateserial",
+             "-out", p["cert"], "-days", "2", "-sha256", "-extfile", str(leaf_ext))
+    return p
+
+
+@pytest.fixture
+def https_receiver(cli_env, monkeypatch, tmp_path):
+    """Starts an HTTPS LocalReceiver whose certificate is valid for ``san`` and points WEBHOOK_URL at it.
+
+    Nothing is trusted beyond the default store until a test sets SSL_CERT_FILE (httpx reads it per client)."""
+    made: list[LocalReceiver] = []
+    monkeypatch.setattr(deliver, "HTTP_TRANSPORT", None)
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+    def start(*statuses: int, san: str = "IP:127.0.0.1") -> tuple[LocalReceiver, dict[str, str]]:
+        ca = make_test_ca(tmp_path, leaf_san=san)
+        srv = LocalReceiver(*statuses, tls=(ca["cert"], ca["key"]))
+        made.append(srv)
+        monkeypatch.setenv("WEBHOOK_URL", srv.url)
+        get_settings.cache_clear()
+        return srv, ca
+
+    yield start
+    for srv in made:
+        srv.close()
+
+
+def test_https_webhook_with_an_untrusted_certificate_is_tls_error_and_never_posts(session, sf, https_receiver, capsys, no_pause, monkeypatch):
+    """A self-made CA the worker does not trust: the handshake fails, nothing is posted, the token says `tls_error`
+    (not `connect_error`), and it is not retried in the same run. Once the CA is trusted the next run sends it."""
+    srv, ca = https_receiver(204)
+    assert srv.url.startswith("https://127.0.0.1:")
+    assert main(["digest", "--once"]) == 0
+    out = capsys.readouterr().out
+    assert "delivery: webhook=failed(tls_error)" in out and "ZZLOCALTOKEN" not in out
+    assert srv.posts == [] and no_pause == []  # no in-run retry for a certificate
+    r = rows(session)[(1, "webhook")]
+    assert (r.status, r.attempts, r.error) == ("failed", 1, "tls_error")
+
+    monkeypatch.setenv("SSL_CERT_FILE", ca["ca"])  # trust the test CA (httpx reads it for each new client)
+    assert main(["digest", "--once"]) == 0  # the automatic retry (attempt 2) now verifies and lands
+    assert "delivery: webhook=sent" in capsys.readouterr().out and len(srv.posts) == 1
+
+
+def test_https_webhook_for_another_host_name_is_tls_error(session, sf, https_receiver, capsys, monkeypatch):
+    """The CA is trusted but the certificate is for another name than the URL's host: still refused."""
+    srv, ca = https_receiver(204, san="DNS:receiver.example.test")
+    monkeypatch.setenv("SSL_CERT_FILE", ca["ca"])
+    assert main(["digest", "--once"]) == 0
+    assert "delivery: webhook=failed(tls_error)" in capsys.readouterr().out and srv.posts == []
+
+
+def test_https_webhook_with_a_trusted_certificate_lands_once_and_reruns_send_nothing(session, sf, https_receiver, capsys, monkeypatch):
+    """The HTTPS leg of acceptance 6: verified TLS to 127.0.0.1, a 503 retried once in the run, then exactly one
+    delivery; reruns of `digest` and `deliver` (without --force) post nothing more."""
+    srv, ca = https_receiver(503, 204)
+    monkeypatch.setenv("SSL_CERT_FILE", ca["ca"])
+    assert main(["digest", "--once"]) == 0
+    assert "delivery: webhook=sent" in capsys.readouterr().out and len(srv.posts) == 2  # 503, then 204 in the same run
+    got = srv.posts[-1]
+    assert got["path"] == "/hook/ZZLOCALTOKEN-77c1" and got["type"] == "application/json"
+    assert got["json"]["content"].endswith("https://digest.example.com/digests/1")
+    assert rows(session)[(1, "webhook")].attempts == 1
+    for argv in (["digest", "--once"], ["deliver", "--digest", "1"]):
+        assert main(argv) == 0
+        assert "webhook=already_sent" in capsys.readouterr().out
+    assert len(srv.posts) == 2
+
+
+def test_tls_error_is_not_mistaken_for_a_plain_connect_error():
+    assert deliver._caused_by_tls(httpx.ConnectError("x")) is False
+    try:
+        try:
+            raise ssl.SSLCertVerificationError("certificate verify failed")
+        except ssl.SSLError as inner:
+            raise httpx.ConnectError("wrapped") from inner
+    except httpx.ConnectError as outer:
+        assert deliver._caused_by_tls(outer) is True
+    assert "tls_error" not in deliver.TRANSIENT_ERRORS
+
+
 def test_cli_status_shows_delivery_state_without_secrets(session, sf):
     s = cfg(delivery_channels="web,email,webhook,atom")
     d = mkdigest(session)
@@ -730,6 +931,7 @@ def test_cli_status_shows_delivery_state_without_secrets(session, sf):
     session.commit()
     out = format_status(session, s)
     assert "delivery webhook: failed digest=" in out and "error=http_404" in out
+    assert "no more automatic retries" not in out  # attempts=1: the next digest run still retries it
     assert "delivery email: sent digest=" in out
     assert "delivery web: in the database" in out and "delivery atom: in the database" in out
     for secret in SECRETS:
@@ -752,7 +954,8 @@ def all_text_in_db(session) -> str:
 def test_secrets_never_appear_in_logs_db_errors_or_cli_output(session, sf, monkeypatch, caplog, capsys, tmp_path):
     caplog.set_level(logging.DEBUG)
     # webhook: the transport error carries the URL (as httpx's own messages can); a success is logged by httpx at INFO
-    h = use_hook(monkeypatch, httpx.ConnectError("connect to " + WEBHOOK + " failed"), 204)
+    err = httpx.ConnectError("connect to " + WEBHOOK + " failed")
+    h = use_hook(monkeypatch, err, err, 204)  # the in-run retry of connect_error fails too
     # email: the server answers with the user and the password in its error text
     srv = FakeSMTP(auth_ok=False)
     monkeypatch.setattr(deliver, "_open_smtp", lambda *a: NoTLSSMTP("127.0.0.1", srv.port, timeout=5))
@@ -764,7 +967,7 @@ def test_secrets_never_appear_in_logs_db_errors_or_cli_output(session, sf, monke
         assert "webhook=sent" in second.delivery
     finally:
         srv.close()
-    assert h.n == 2
+    assert h.n == 3
     assert main(["status"]) == 0
     out = capsys.readouterr()
     logs = caplog.text + "\n" + out.out + out.err
@@ -799,6 +1002,44 @@ def test_a_failed_delivery_is_logged_as_a_warning_and_a_sent_one_as_info(session
     assert ("WARNING", f"digest {d.id}: webhook delivery failed (http_500), attempts=1") in recs
     assert ("INFO", f"digest {d.id}: webhook delivery sent") in recs
     assert WEBHOOK.split("/")[-1] not in caplog.text
+
+
+def test_the_last_automatic_attempt_is_logged_as_an_error_and_shown_in_status(session, sf, monkeypatch, caplog):
+    """The second failure must not look like the first: after it nothing retries the channel (docs/operations.md)."""
+    caplog.set_level(logging.INFO, logger="sounding.deliver")
+    h = use_hook(monkeypatch, 500)
+    s = webhook_cfg()
+    a = run(sf, s)
+    run(sf, s, now=NOW + timedelta(days=1))  # A retried and failed again: attempts 2
+    assert rows(session)[(a.digest_id, "webhook")].attempts == 2 and h.n == 3
+    recs = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "sounding.deliver"]
+    give_up = (
+        "ERROR",
+        f"digest {a.digest_id}: webhook delivery failed (http_500), attempts=2: no more automatic retries; "
+        f"resend by hand: python -m sounding deliver --digest {a.digest_id} --channel webhook",
+    )
+    assert [r for r in recs if r[0] == "ERROR"] == [give_up]  # B (attempts 1) is only a WARNING
+    assert ("WARNING", f"digest {a.digest_id}: webhook delivery failed (http_500), attempts=1") in recs
+    assert WEBHOOK.split("/")[-1] not in caplog.text
+    # status: A is the latest attempt only if it was tried last; make it so and read the line
+    session.query(Delivery).filter(Delivery.digest_id != a.digest_id).delete()
+    session.commit()
+    out = format_status(session, s)
+    assert (
+        f"delivery webhook: failed digest={a.digest_id} attempts=2" in out
+        and f"error=http_500 (no more automatic retries; resend: deliver --digest {a.digest_id} --channel webhook)" in out
+    )
+
+
+def test_a_failed_manual_resend_is_a_warning_not_a_give_up(session, sf, monkeypatch, caplog):
+    """A person at the CLI sees the result and the exit code; the give-up ERROR is for the unattended worker."""
+    caplog.set_level(logging.INFO, logger="sounding.deliver")
+    use_hook(monkeypatch, 404, 404, 404)
+    d = mkdigest(session)
+    for _ in range(3):
+        assert deliver_digest(sf, webhook_cfg(), d.id, honor_limit=False) == "webhook=failed(http_404)"
+    levels = [r.levelname for r in caplog.records if r.name == "sounding.deliver" and "failed" in r.getMessage()]
+    assert levels == ["WARNING", "WARNING", "WARNING"]
 
 
 def test_unknown_channel_names_are_ignored_with_a_warning(session, sf, hook, caplog):

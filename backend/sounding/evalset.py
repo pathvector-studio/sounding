@@ -12,7 +12,7 @@ Development tool, not part of the ``python -m sounding`` CLI. Pieces:
   entry and ``compare_report`` lays the two side by side;
 * prompt fingerprint (R14): ``prompt_fingerprint`` / ``check_prompt_version``.
 
-``python -m sounding.evalset check | run | validate | rescore | compare`` (``run`` stops without sending
+``python -m sounding.evalset check | check-env | run | validate | rescore | compare | diff`` (``run`` stops without sending
 anything when ``LLM_PROVIDER=none``; how to run it with a real model: ``docs/eval-run.md``). Case refs (``a1``) are mapped to the production refs (``m<items.id>``) by
 the runner and back again before scoring, so scores, fixtures and records only ever use case refs.
 """
@@ -28,6 +28,7 @@ import re
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -666,6 +667,65 @@ def fixture_outputs(variant: str) -> Callable[[Case], list[dict[str, Any]]]:
 
 # --- runner (R10) --------------------------------------------------------------------------------
 
+STOP_CODES = ("rate_limited", "billing", "auth")  # a case ending in one of these stops the run (run_cases)
+_NOT_A_MEASUREMENT = (
+    "{not_run} of {total} case(s) have no model output, so the record is not a measurement (do not commit "
+    "or compare it)."
+)
+BILLING_MESSAGE = (
+    "STOPPED: the provider refused the request for billing (HTTP 402, no credit, quota or prepaid balance "
+    "used up) on case {case}. This is the key's billing tier or balance, not a result of the cases: "
+    + _NOT_A_MEASUREMENT + " The key itself may well be valid. Issue a key from a free-tier project (or add credit to "
+    "this one), then run again on a fresh database (docs/eval-run.md)."
+)
+AUTH_MESSAGE = (
+    "STOPPED: the provider rejected the API key (HTTP 401/403, or 400 API_KEY_INVALID) on case {case}. "
+    "This is the key, not billing and not a result of the cases: " + _NOT_A_MEASUREMENT + " Check LLM_API_KEY "
+    "in the env file (pasted whole, no quotes or spaces, from the project you meant), and LLM_API_BASE for the "
+    "provider that issued it, then run again on a fresh database (docs/eval-run.md)."
+)
+_PARTIAL = (
+    "{done} of {total} case(s) finished and are kept in the record; {not_run} have no model output, so it is "
+    "a partial run, not a measurement (do not commit it or make a baseline of it). Run all the cases again on a "
+    "fresh database (docs/eval-run.md)."
+)
+INTERRUPTED_MESSAGE = "INTERRUPTED on case {case} (Ctrl-C): " + _PARTIAL
+CRASHED_MESSAGE = "CRASHED on case {case} (an error, see above): " + _PARTIAL
+BUDGET_MESSAGE = (
+    "STOPPED at --budget-usd on case {case}: " + _PARTIAL + " Raise --budget-usd (or lower "
+    "LLM_MAX_OUTPUT_TOKENS if the server returns no usage) so every case fits."
+)
+RATE_LIMITED_MESSAGE = (
+    "STOPPED by the provider's rate limit (HTTP 429, after the SDK's retries) on case {case}: " + _PARTIAL
+    + " Add --pause-seconds 20 to 30."
+)
+# Stops after which the record is not a measurement (the model never ran: billing, auth; or the run was
+# cut short: interrupted, crashed, budget, rate_limited): it is kept out of eval/runs/ and the exit
+# status is 2 (130 on Ctrl-C).
+NO_MEASUREMENT_STOPS = {"billing": BILLING_MESSAGE, "auth": AUTH_MESSAGE,
+                        "interrupted": INTERRUPTED_MESSAGE, "crashed": CRASHED_MESSAGE,
+                        "budget": BUDGET_MESSAGE, "rate_limited": RATE_LIMITED_MESSAGE}
+STOP_EXIT = {"interrupted": 130}
+# The per-call check inside LLMClient (a case started under the budget, a later call went over it).
+_STOP_ALIASES = {"budget_exceeded": "budget"}
+
+
+def no_measurement_stop(record: dict[str, Any]) -> tuple[str, str] | None:
+    """``(code, message)`` for a run stopped by ``billing``, ``auth``, ``interrupted``, ``crashed``,
+    ``budget`` or ``rate_limited``, or None (every case ran, whatever it scored)."""
+    cases = record["cases"]
+    for c in cases:
+        # the case that hit it is "<outcome>:<code>" (failed:billing, skipped:budget_exceeded), the rest
+        # "<code>"; a stop before a case began (budget) has no such case
+        code = (c["not_run"] or "").rpartition(":")[2]
+        code = _STOP_ALIASES.get(code, code)
+        if code in NO_MEASUREMENT_STOPS:
+            not_run = sum(1 for x in cases if x["not_run"])
+            return code, NO_MEASUREMENT_STOPS[code].format(
+                case=c["id"], not_run=not_run, total=len(cases), done=len(cases) - not_run)
+    return None
+
+
 @dataclass
 class StepRun:
     raw: Any
@@ -756,17 +816,41 @@ def run_case(session_factory: Callable[[], Session], client: LLMClient, case: Ca
     return out
 
 
+def _last_call_id(session_factory: Callable[[], Session]) -> int:
+    with session_factory() as s:
+        return s.scalar(select(func.coalesce(func.max(LlmCall.id), 0))) or 0
+
+
+def _cost_since(session_factory: Callable[[], Session], after_id: int) -> Decimal:
+    """What the calls logged after ``after_id`` cost (a case cut short); 0 if the database is gone too."""
+    try:
+        with session_factory() as s:
+            return Decimal(s.scalar(select(func.coalesce(func.sum(LlmCall.cost_usd), 0)).where(LlmCall.id > after_id)))
+    except Exception:  # noqa: BLE001 - the record is still worth writing
+        return Decimal(0)
+
+
 def run_cases(
     session_factory: Callable[[], Session], client: LLMClient, cases: list[Case], *,
     budget_usd: Decimal | None = None, pause_seconds: float = 0.0, sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
     """Run and score every case; returns the record (R11): raw and stored outputs, scores, cost.
 
     Guards for a real model: stops before a case once ``budget_usd`` is spent (``not_run: budget``),
     and stops after the first case that ends in ``rate_limited`` (the SDK has already retried), so the
     remaining cases are ``not_run: rate_limited`` instead of each being retried into the limit again.
-    ``pause_seconds`` waits between cases (calls are already sequential).
+    A ``billing`` failure (HTTP 402, no credit, quota used up) stops the run the same way at once
+    (``not_run: billing``): every further request would be refused the same way, and it says nothing
+    about the cases. A rejected key (``auth``: HTTP 401/403, Gemini's 400 API_KEY_INVALID) stops it the
+    same way (``not_run: auth``). ``pause_seconds`` waits between cases (calls are already sequential).
+    Ctrl-C or an exception part way (``interrupted`` / ``crashed``) also stops it, and the record still
+    comes back with every case that finished; the case it hit is ``failed:<code>`` (its cost counted).
+
+    Each output also keeps what the case cost and how long it took (pauses excluded), and the record
+    keeps the whole run's time, so ``diff`` can show them next to an earlier run (not scored).
     """
+    started = clock()
     spent = Decimal(0)
     results, runs = [], []
     stop: str | None = None
@@ -775,14 +859,33 @@ def run_cases(
             stop = "budget"
         if stop is not None:
             results.append(case_result(case, [], not_run=stop))
-            runs.append({"id": case.id, "steps": []})
+            runs.append({"id": case.id, "steps": [], "cost_usd": "0", "seconds": 0.0})
             continue
-        if i and pause_seconds > 0:
-            sleep(pause_seconds)
-        steps = run_case(session_factory, client, case)
-        if steps and steps[-1].code == "rate_limited":
-            stop = "rate_limited"
-        spent += sum((s.cost_usd for s in steps), Decimal(0))
+        case_started: float | None = None  # None: stopped during the pause, before the case began
+        last_call = _last_call_id(session_factory)
+        try:
+            if i and pause_seconds > 0:
+                sleep(pause_seconds)
+            case_started = clock()
+            steps = run_case(session_factory, client, case)
+        except (KeyboardInterrupt, Exception) as exc:  # noqa: BLE001 - kept in the record, never swallowed silently
+            # Ctrl-C or a crash part way: keep every case that finished. This case is not scored (its
+            # finished steps are dropped), but what its calls cost is still counted.
+            stop = "interrupted" if isinstance(exc, KeyboardInterrupt) else "crashed"
+            case_cost = _cost_since(session_factory, last_call)
+            spent += case_cost
+            results.append(case_result(case, [], not_run=f"failed:{stop}"))
+            runs.append({"id": case.id, "steps": [], "cost_usd": str(case_cost),
+                         "seconds": 0.0 if case_started is None else round(clock() - case_started, 1)})
+            if stop == "crashed":  # where, not what: the message could carry request or output text
+                print(f"case {case.id} crashed: {type(exc).__name__} (the record keeps the cases before it)\n"
+                      + "".join(traceback.format_tb(exc.__traceback__)), file=sys.stderr)
+            continue
+        case_seconds = round(clock() - case_started, 1)
+        if steps and steps[-1].code in STOP_CODES:
+            stop = steps[-1].code
+        case_cost = sum((s.cost_usd for s in steps), Decimal(0))
+        spent += case_cost
         scores = []
         for n, s in enumerate(steps):
             if s.raw is None or s.stored is None:
@@ -793,7 +896,8 @@ def run_cases(
             last = steps[-1] if steps else None
             not_run = f"{last.outcome}:{last.code}" if last else "no steps"
         results.append(case_result(case, scores, not_run=not_run))
-        runs.append({"id": case.id, "steps": [{"raw": s.raw, "stored": s.stored} for s in steps[: len(scores)]]})
+        runs.append({"id": case.id, "steps": [{"raw": s.raw, "stored": s.stored} for s in steps[: len(scores)]],
+                     "cost_usd": str(case_cost), "seconds": case_seconds})
     model = client.provider.model_for("main") or "unknown"
     record = {
         "format": RECORD_FORMAT,
@@ -802,6 +906,7 @@ def run_cases(
         "provider": client.provider.name,
         "model": model,
         "cost_usd": str(spent),
+        "elapsed_seconds": round(clock() - started, 1),
         "cases": results,
         "outputs": runs,
     }
@@ -899,6 +1004,8 @@ _OUTPUT = {
         # raw: whatever the model returned (a schema mismatch is a score, not a format error)
         "steps": {"type": "array", "items": {"type": "object", "properties": {"raw": {}, "stored": {"type": "object"}},
                                              "required": ["raw", "stored"], "additionalProperties": False}},
+        # optional (records before 2026-12-31 have neither): what the case cost and took; read by diff only
+        "cost_usd": {"type": "string"}, "seconds": {"type": "number"},
     },
     "required": ["id", "steps"],
     "additionalProperties": False,
@@ -908,6 +1015,7 @@ RECORD_SCHEMA = {
     "properties": {
         "format": _INT, "prompt_version": {"type": "string"}, "fingerprint": {"type": "string"},
         "provider": {"type": "string"}, "model": {"type": "string"}, "cost_usd": {"type": "string"},
+        "elapsed_seconds": {"type": "number"},  # optional, as the outputs' cost_usd / seconds
         "cases": {"type": "array", "items": _CASE_RESULT}, "outputs": {"type": "array", "items": _OUTPUT},
         "totals": _TOTALS,
     },
@@ -926,6 +1034,16 @@ def _count_problems(where: str, points: dict[str, int], mx: dict[str, int]) -> l
     return [f"{where}: {k} is {points[k]} of {mx[k]}" for k in POINTS if not 0 <= points[k] <= mx[k]]
 
 
+def _cost_problems(where: str, value: str) -> list[str]:
+    try:
+        cost = Decimal(value)
+    except ArithmeticError:
+        return [f"{where}: not a decimal number"]
+    if not cost.is_finite():
+        return [f"{where}: not a decimal number"]
+    return [f"{where}: negative"] if cost < 0 else []
+
+
 def validate_record(record: Any, cases: dict[str, Case] | None = None, *, committed: bool = False) -> list[str]:
     """Problems with a record file (empty list = valid). ``cases`` also checks it against the case set.
 
@@ -939,11 +1057,14 @@ def validate_record(record: Any, cases: dict[str, Case] | None = None, *, commit
     problems = []
     if record["format"] != RECORD_FORMAT:
         problems.append(f"format: {record['format']} (this scorer reads format {RECORD_FORMAT})")
-    try:
-        if Decimal(record["cost_usd"]) < 0:
-            problems.append("cost_usd: negative")
-    except ArithmeticError:
-        problems.append("cost_usd: not a decimal number")
+    problems += _cost_problems("cost_usd", record["cost_usd"])
+    if record.get("elapsed_seconds", 0) < 0:
+        problems.append("elapsed_seconds: negative")
+    for o in record["outputs"]:
+        if "cost_usd" in o:
+            problems += _cost_problems(f"case {o['id']} cost_usd", o["cost_usd"])
+        if o.get("seconds", 0) < 0:
+            problems.append(f"case {o['id']} seconds: negative")
     if committed and record["provider"] == "fake":
         problems.append("provider: fake (a FakeProvider record is not a measurement; do not commit it)")
     ids = [c["id"] for c in record["cases"]]
@@ -1035,6 +1156,119 @@ def compare_report(record: dict[str, Any], entry: dict[str, Any], *, version: st
     return "\n".join(lines)
 
 
+# --- run against run (re-taking the baseline) ------------------------------------------------------
+# One page for "what changed since the previous run": per case pass/fail, the judged points, cost and
+# time. It reads the scores the records already hold (no re-scoring, no new rule); the regression
+# verdict stays with ``compare`` and the baseline (R12).
+
+def _verdict(case: dict[str, Any] | None) -> str:
+    if case is None:
+        return "-"
+    return "skip" if case["not_run"] else ("ok" if case["passed"] else "FAIL")
+
+
+def _change(before: dict[str, Any] | None, after: dict[str, Any] | None) -> str:
+    if before is None:
+        return "new"
+    if after is None:
+        return "gone"
+    b, a = before["passed"], after["passed"]
+    if b and not a:
+        return "BROKE"
+    if a and not b:
+        return "fixed"
+    return "same" if a else "still"
+
+
+def _points_cell(before: dict[str, Any] | None, after: dict[str, Any] | None, k: str) -> str:
+    def part(c: dict[str, Any]) -> tuple[int, int]:
+        t = totals([c])
+        return t["points"][k], t["max"][k]
+
+    if after is None:
+        return "-"
+    a = part(after)
+    if before is None or part(before) == a:
+        return f"{a[0]}/{a[1]}"
+    b = part(before)
+    return f"{b[0]}>{a[0]}/{a[1]}" if b[1] == a[1] else f"{b[0]}/{b[1]}>{a[0]}/{a[1]}"
+
+
+def _money(value: str | None) -> str:
+    return "?" if value is None else f"${Decimal(value):.4f}"
+
+
+def _secs(value: float | None) -> str:
+    return "?" if value is None else f"{value:.0f}s"
+
+
+def _pair(b: str, a: str) -> str:
+    return a if b in (a, "-") else f"{b}>{a}"  # "-": the case is not in that record
+
+
+def diff_report(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """One page comparing two records case by case: pass/fail, judged points, cost and time.
+
+    Cells read ``before>after`` when they changed and just the value when they did not; ``?`` is a
+    value the record does not hold (records written before per-case cost and time were kept).
+    """
+    def label(r: dict[str, Any]) -> str:
+        return (f"{r['prompt_version']} / {r['provider']}/{r['model']} (fingerprint {r['fingerprint']}, "
+                f"{len(r['cases'])} cases)")
+
+    b_cases = {c["id"]: c for c in before["cases"]}
+    a_cases = {c["id"]: c for c in after["cases"]}
+    b_out = {o["id"]: o for o in before["outputs"]}
+    a_out = {o["id"]: o for o in after["outputs"]}
+    ids = [c["id"] for c in after["cases"]] + [i for i in b_cases if i not in a_cases]
+
+    head = (f"{'case':<26} {'before':<6} {'after':<6} {'change':<6} "
+            + " ".join(f"{k:>9}" for k in JUDGED) + f" {'false_agr':>9} {'cost':>17} {'time':>9}")
+    lines = [f"before: {label(before)}", f"after:  {label(after)}"]
+    if before["fingerprint"] != after["fingerprint"]:
+        lines.append("note: the prompt differs (fingerprint), so a change may come from the prompt, not the model")
+    if before["model"] != after["model"] or before["provider"] != after["provider"]:
+        lines.append("note: the model differs")
+    lines += ["", head, "-" * len(head)]
+    counts: dict[str, list[str]] = {}
+    for i in ids:
+        b, a = b_cases.get(i), a_cases.get(i)
+        change = _change(b, a)
+        counts.setdefault(change, []).append(i)
+        fa = "-" if a is None else str(totals([a])["false_agreed"])
+        bo, ao = b_out.get(i, {}), a_out.get(i, {})
+        cost = _pair(_money(bo.get("cost_usd")) if b else "-", _money(ao.get("cost_usd")) if a else "-")
+        secs = _pair(_secs(bo.get("seconds")) if b else "-", _secs(ao.get("seconds")) if a else "-")
+        cells = " ".join(f"{_points_cell(b, a, k):>9}" for k in JUDGED)
+        lines.append(f"{i:<26} {_verdict(b):<6} {_verdict(a):<6} {change:<6} {cells} {fa:>9} {cost:>17} {secs:>9}")
+    lines.append("-" * len(head))
+
+    bt, at = before["totals"], after["totals"]
+
+    def passed(t: dict[str, Any]) -> str:
+        return f"{t['cases'] - t['failed_cases']}/{t['cases']}"
+
+    def pts(t: dict[str, Any], k: str) -> str:
+        return f"{t['points'][k]}/{t['max'][k]}"
+
+    b_cost, a_cost = Decimal(before["cost_usd"]), Decimal(after["cost_usd"])
+    b_time, a_time = before.get("elapsed_seconds"), after.get("elapsed_seconds")
+    time_diff = "" if b_time is None or a_time is None else f" ({a_time - b_time:+.0f}s)"
+    lines += [
+        f"passed:             {passed(bt)} -> {passed(at)}",
+        *(f"{k + ':':<19} {pts(bt, k)} -> {pts(at, k)}" for k in JUDGED),
+        f"mandatory failures: {bt['mandatory_failures']} -> {at['mandatory_failures']}",
+        f"false agreements:   {bt['false_agreed']} -> {at['false_agreed']}",
+        f"cost:               ${b_cost} -> ${a_cost} ({a_cost - b_cost:+})",
+        f"time:               {_secs(b_time)} -> {_secs(a_time)}{time_diff}",
+    ]
+    for change in ("BROKE", "fixed", "still", "new", "gone"):
+        if counts.get(change):
+            lines.append(f"{change}: {', '.join(counts[change])}")
+    lines += ["", "for reading only: the regression verdict is `compare` against the baseline (R12)"]
+    return "\n".join(lines)
+
+
 # --- prompt fingerprint (R14)--------------------------------------------------------------------
 
 def prompt_fingerprint() -> str:
@@ -1092,6 +1326,29 @@ def cmd_check(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check_env(args: argparse.Namespace) -> int:
+    """Check an env file for ``run`` without sending anything. 0: ok (warnings allowed), 1: problems, 2: unreadable."""
+    from sounding.evalenv import check_env_file
+
+    path = Path(args.env_file).expanduser()
+    try:
+        cases = _selected(args.case)
+        calls = sum(len(c.steps) for c in cases)
+        # Rough (chars / 4, as state.py estimates): would a step's messages be split into cheap-tier chunks?
+        chunked = any(sum(len(m.body) for m in s.messages) / 4 > st.MAX_INPUT_TOKENS for c in cases for s in c.steps)
+        report = check_env_file(path, budget_usd=args.budget_usd, allow_high_budget=args.allow_high_budget,
+                                max_budget_usd=MAX_BUDGET_USD, calls=calls, chunked=chunked)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"cannot read the env file ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    print(report.render())
+    if report.failed:
+        print("env: problems above; fix the file and check again (nothing was sent)")
+        return 1
+    print("env: ok for run (nothing was sent; the key itself is only tested by the provider)")
+    return 0
+
+
 def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
     """Run the cases against the configured model (manual only; never in CI)."""
     from sounding.cli import run_migrations
@@ -1132,6 +1389,21 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
         print(f"error: {problem}", file=sys.stderr)
         return 1
     cases = _selected(args.case)
+    model = provider.model_for("main") or "unknown"
+    path = Path(args.out) if args.out else _record_path(st.STATE_PROMPT_VERSION, model)
+    # The run to diff against: --previous, else the record this run is about to overwrite. Read now,
+    # before anything is sent; a bad --previous stops here, a bad file at the destination only warns.
+    previous = None
+    prev_path = Path(args.previous) if args.previous else (path if path.exists() else None)
+    if prev_path is not None:
+        previous, problems = _read_record(prev_path)
+        if problems:
+            print(f"previous record {prev_path}: {'; '.join(problems)}", file=sys.stderr)
+            if args.previous:
+                return 2
+            print("(this run will not be diffed against it)", file=sys.stderr)
+        else:
+            print(f"will diff against the previous record {prev_path}", file=sys.stderr)
     os.environ["DATABASE_URL"] = eval_url
     get_settings.cache_clear()
     dispose_engine()
@@ -1146,15 +1418,35 @@ def cmd_run(args: argparse.Namespace, *, provider: Any = None) -> int:
                        default_max_tokens=settings.llm_max_output_tokens)
     print(f"running {len(cases)} cases with {provider.name}/{provider.model_for('main')} "
           f"(budget ${args.budget_usd}, pause {args.pause_seconds}s)", file=sys.stderr)
-    started = time.monotonic()
     record = run_cases(sf, client, cases, budget_usd=args.budget_usd, pause_seconds=args.pause_seconds)
-    elapsed = time.monotonic() - started
-    path = Path(args.out) if args.out else _record_path(record["prompt_version"], record["model"])
+    # billing / rejected key (never ran), or interrupted / crashed / budget / rate limit (partial)
+    stop = no_measurement_stop(record)
+    if stop and not args.out:  # not a measurement: never over a committed record in eval/runs/
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", record["model"])
+        path = Path(tempfile.gettempdir()) / f"sounding-eval-{stop[0]}-{safe}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     _write_record(path, record)
     print(format_table(record))
-    print(f"cost: ${record['cost_usd']}  time: {elapsed:.0f}s  record: {path}")
+    if previous is not None and not stop:  # not a measurement: nothing to diff
+        _emit_diff(previous, record, args.diff_report)
+    print(f"cost: ${record['cost_usd']}  time: {record['elapsed_seconds']:.0f}s  record: {path}")
+    if stop:
+        print(stop[1], file=sys.stderr)
+        return STOP_EXIT.get(stop[0], 2)
     return 0 if record["totals"]["failed_cases"] == 0 else 1
+
+
+def _read_record(path: Path) -> tuple[Any, list[str]]:
+    record, err = _read_json(path)
+    return record, [err] if err else validate_record(record)
+
+
+def _emit_diff(before: dict[str, Any], after: dict[str, Any], report_path: str | None) -> None:
+    report = diff_report(before, after)
+    print()
+    print(report)
+    if report_path:
+        Path(report_path).write_text(report + "\n", encoding="utf-8")
 
 
 def _write_record(path: Path, record: dict[str, Any]) -> None:
@@ -1239,10 +1531,29 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 1 if compare(record["totals"], entry) else 0
 
 
+def cmd_diff(args: argparse.Namespace) -> int:
+    """Exit 0: the page was printed (whatever changed), 2: a file cannot be read or is not a record."""
+    before, problems = _read_record(Path(args.before))
+    after, more = _read_record(Path(args.after))
+    problems = [f"{args.before}: {p}" for p in problems] + [f"{args.after}: {p}" for p in more]
+    if problems:
+        print("cannot diff: " + "; ".join(problems), file=sys.stderr)
+        return 2
+    _emit_diff(before, after, args.report)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sounding.evalset", description="Evaluation set for 'where it stands'.")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="load every case and check the prompt version").set_defaults(func=cmd_check)
+    e = sub.add_parser("check-env", help="check an env file for run (format, required keys, budget) without "
+                                         "sending anything or showing values")
+    e.add_argument("--env-file", required=True)
+    e.add_argument("--case", action="append", help="only this case (repeatable; changes the call count)")
+    e.add_argument("--budget-usd", type=Decimal, default=Decimal("2"), help="the value you will pass to run")
+    e.add_argument("--allow-high-budget", action="store_true", help=f"allow --budget-usd above {MAX_BUDGET_USD}")
+    e.set_defaults(func=cmd_check_env)
     r = sub.add_parser("run", help="run the cases against the configured model (needs EVAL_DATABASE_URL)")
     r.add_argument("--case", action="append", help="only this case (repeatable)")
     r.add_argument("--budget-usd", type=Decimal, default=Decimal("2"), help="stop when this run has cost this much")
@@ -1252,6 +1563,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="keyless rehearsal: FakeProvider answers with the fixtures; nothing is sent "
                         "(record goes to the temp directory unless --out, never to eval/runs/)")
     r.add_argument("--out", help="record path (default eval/runs/<prompt-version>/<model>.json)")
+    r.add_argument("--previous",
+                   help="record to diff this run against (default: the record at the output path, if any)")
+    r.add_argument("--diff-report", help="also write the diff against the previous record to this file")
     r.set_defaults(func=cmd_run)
     v = sub.add_parser("validate", help="check the format of records and of the baseline")
     v.add_argument("records", nargs="*")
@@ -1268,6 +1582,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--version", help="baseline prompt version to compare with (default: the record's)")
     c.add_argument("--report", help="also write the comparison report to this file")
     c.set_defaults(func=cmd_compare)
+    d = sub.add_parser("diff", help="one page of what changed between two records (per case, cost, time)")
+    d.add_argument("before")
+    d.add_argument("after")
+    d.add_argument("--report", help="also write the page to this file")
+    d.set_defaults(func=cmd_diff)
     return p
 
 

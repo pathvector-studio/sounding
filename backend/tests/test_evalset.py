@@ -427,6 +427,11 @@ def test_a_fixture_record_is_valid_and_rescores():
     (lambda r: r.__setitem__("format", 2), "this scorer reads format 1"),
     (lambda r: r.__setitem__("cost_usd", "a lot"), "cost_usd: not a decimal number"),
     (lambda r: r.__setitem__("cost_usd", "-1"), "cost_usd: negative"),
+    (lambda r: r.__setitem__("cost_usd", "NaN"), "cost_usd: not a decimal number"),
+    (lambda r: r.__setitem__("elapsed_seconds", -1), "elapsed_seconds: negative"),
+    (lambda r: r.__setitem__("elapsed_seconds", "1m"), "elapsed_seconds: expected number"),
+    (lambda r: r["outputs"][0].__setitem__("seconds", -0.5), "seconds: negative"),
+    (lambda r: r["outputs"][0].__setitem__("cost_usd", "free"), "cost_usd: not a decimal number"),
     (lambda r: r["outputs"].reverse(), "outputs: case ids differ"),
     (lambda r: r["outputs"][0]["steps"].pop(), "outputs for"),
     (lambda r: r["cases"][0].__setitem__("passed", False), "passed is False"),
@@ -680,6 +685,201 @@ def test_runner_stops_after_a_rate_limit(session):
     assert fake.calls == 1 and pauses == []
 
 
+def test_runner_stops_at_the_first_billing_refusal(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"], CASES["parked-to-interim"]]
+    fake, client = fake_client(sf, LLMError("billing"))
+    pauses = []
+    record = ev.run_cases(sf, client, cases, pause_seconds=3, sleep=pauses.append)
+    assert [c["not_run"] for c in record["cases"]] == ["failed:billing", "billing", "billing"]
+    assert fake.calls == 1 and pauses == [] and record["cost_usd"] == "0"
+    assert ev.validate_record(record, CASES) == []
+    code, msg = ev.no_measurement_stop(record)
+    assert code == "billing"
+    assert "plus-ones-only" in msg and "3 of 3 case(s)" in msg and "free-tier project" in msg
+
+
+def test_runner_stops_at_the_first_rejected_key(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"], CASES["parked-to-interim"]]
+    fake, client = fake_client(sf, LLMError("auth"))
+    record = ev.run_cases(sf, client, cases)
+    assert [c["not_run"] for c in record["cases"]] == ["failed:auth", "auth", "auth"]
+    assert fake.calls == 1 and record["cost_usd"] == "0"
+    assert ev.validate_record(record, CASES) == []
+    code, msg = ev.no_measurement_stop(record)
+    assert code == "auth" and "plus-ones-only" in msg and "3 of 3 case(s)" in msg and "LLM_API_KEY" in msg
+    assert "free-tier" not in msg  # not the billing advice
+
+
+def _good_then(cases, after, exc):
+    """Answer the first ``after`` calls with the good fixtures, then raise ``exc`` (a run cut short)."""
+    good = Responder(cases, lambda c: ev.load_fixtures(c.id)[0])
+    n = {"calls": 0}
+
+    def answer(req):
+        n["calls"] += 1
+        if n["calls"] > after:
+            raise exc
+        return good(req)
+    return answer
+
+
+# update-open-to-agreed has two steps: the second call is cut short after the first was paid for
+PARTIAL = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"], CASES["update-open-to-agreed"],
+           CASES["parked-to-interim"]]
+
+
+@pytest.mark.parametrize("exc, code", [(KeyboardInterrupt(), "interrupted"), (RuntimeError("boom"), "crashed")])
+def test_runner_keeps_finished_cases_when_cut_short(session, exc, code):
+    sf = get_session_factory()
+    fake, client = fake_client(sf, _good_then(PARTIAL, 3, exc))
+    record = ev.run_cases(sf, client, PARTIAL)
+    assert fake.calls == 4
+    assert [c["not_run"] for c in record["cases"]] == [None, None, f"failed:{code}", code]
+    assert [c["passed"] for c in record["cases"]] == [True, True, False, False]
+    assert [len(o["steps"]) for o in record["outputs"]] == [1, 1, 0, 0]  # the finished cases' outputs are kept
+    assert ev.validate_record(record, CASES) == [] and ev.rescore(record, CASES) == []
+    # the first step of the case cut short was paid for: counted in its cost and in the total
+    per_case = [Decimal(o["cost_usd"]) for o in record["outputs"]]
+    assert per_case[2] > 0 and per_case[3] == 0 and Decimal(record["cost_usd"]) == sum(per_case)
+    stop, msg = ev.no_measurement_stop(record)
+    assert stop == code and "update-open-to-agreed" in msg
+    assert "2 of 4 case(s) finished" in msg and "not a measurement" in msg and "baseline" in msg
+
+
+def test_runner_interrupted_during_the_pause(session):
+    sf = get_session_factory()
+    fake, client = fake_client(sf, Responder(PARTIAL, ev.fixture_outputs("good")))
+
+    def sleep(_):
+        raise KeyboardInterrupt
+    record = ev.run_cases(sf, client, PARTIAL, pause_seconds=5, sleep=sleep)
+    assert fake.calls == 1
+    assert [c["not_run"] for c in record["cases"]] == [None, "failed:interrupted", "interrupted", "interrupted"]
+    assert record["outputs"][1] == {"id": "wglc-chair-consensus", "steps": [], "cost_usd": "0", "seconds": 0.0}
+
+
+def test_cli_run_interrupted_keeps_a_partial_record_outside_eval_runs(session, monkeypatch, tmp_path, capsys):
+    """Ctrl-C part way: the record is still written, to the temp dir (not over the committed record)."""
+    import tempfile
+
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    committed = ev.RUNS_DIR / st.STATE_PROMPT_VERSION / "claude-opus-5-5.json"
+    assert not committed.exists()  # so the test cannot hide an overwrite
+    fake = FakeProvider(_good_then(PARTIAL, 3, KeyboardInterrupt()))
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    assert ev.cmd_run(ev.build_parser().parse_args(["run"]), provider=fake) == 130
+    captured = capsys.readouterr()
+    assert not committed.exists()
+    path = tmp_path / "sounding-eval-interrupted-claude-opus-5-5.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert [c["not_run"] for c in record["cases"]] == [None, None, "failed:interrupted", "interrupted"]
+    assert "INTERRUPTED on case update-open-to-agreed" in captured.err and str(path) in captured.out
+    assert ev.main(["validate", str(path), "--baseline", str(tmp_path / "none.json")]) == 0
+
+
+def test_cli_run_crash_with_out_writes_there_and_exits_2(session, monkeypatch, tmp_path, capsys):
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    fake = FakeProvider(_good_then(PARTIAL, 1, RuntimeError("secret-ish detail")))
+    out = tmp_path / "r.json"
+    assert ev.cmd_run(ev.build_parser().parse_args(["run", "--out", str(out)]), provider=fake) == 2
+    err = capsys.readouterr().err
+    assert "CRASHED on case wglc-chair-consensus" in err and "RuntimeError" in err
+    assert "secret-ish detail" not in err  # the type and where, never the message
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert [c["not_run"] for c in record["cases"]] == [None, "failed:crashed", "crashed", "crashed"]
+
+
+def test_no_measurement_stop_is_none_for_other_failures(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    _, client = fake_client(sf, LLMError("http_500"))
+    record = ev.run_cases(sf, client, [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]])
+    # http_500 is a result of the case: the run goes on and measures it
+    assert [c["not_run"] for c in record["cases"]] == ["failed:http_500", "failed:http_500"]
+    assert ev.no_measurement_stop(record) is None
+
+
+def test_a_rate_limit_stop_is_a_partial_run(session):
+    from sounding.llm import LLMError
+
+    sf = get_session_factory()
+    script = _good_then(PARTIAL, 2, LLMError("rate_limited"))
+    _, client = fake_client(sf, script)
+    record = ev.run_cases(sf, client, PARTIAL)
+    assert [c["not_run"] for c in record["cases"]] == [None, None, "failed:rate_limited", "rate_limited"]
+    code, msg = ev.no_measurement_stop(record)
+    assert code == "rate_limited" and "update-open-to-agreed" in msg
+    assert "2 of 4 case(s) finished" in msg and "baseline" in msg and "--pause-seconds" in msg
+
+
+def test_a_budget_stop_is_a_partial_run(session):
+    sf = get_session_factory()
+    _, client = fake_client(sf, Responder(PARTIAL, ev.fixture_outputs("good")))
+    record = ev.run_cases(sf, client, PARTIAL, budget_usd=Decimal("0.000001"))
+    assert [c["not_run"] for c in record["cases"]] == [None, "budget", "budget", "budget"]
+    code, msg = ev.no_measurement_stop(record)
+    assert code == "budget" and "wglc-chair-consensus" in msg  # the first case left out
+    assert "1 of 4 case(s) finished" in msg and "baseline" in msg and "--budget-usd" in msg
+    # the per-call check inside LLMClient (a later call of a started case) counts as the same stop
+    record["cases"][1]["not_run"] = "skipped:budget_exceeded"
+    assert ev.no_measurement_stop(record)[0] == "budget"
+
+
+@pytest.mark.parametrize("stop", ["budget", "rate_limited"])
+def test_cli_run_stopped_part_way_never_overwrites_the_record_in_eval_runs(session, monkeypatch, tmp_path, capsys,
+                                                                           stop):
+    """A budget or rate-limit stop leaves a complete record at eval/runs/<version>/<model>.json as it was."""
+    import tempfile
+
+    from sounding.llm import LLMError
+
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(ev, "RUNS_DIR", tmp_path / "runs")
+    complete = ev._record_path(st.STATE_PROMPT_VERSION, "claude-opus-5-5")
+    complete.parent.mkdir(parents=True)
+    before = json.dumps(fixture_record(), sort_keys=True)
+    complete.write_text(before, encoding="utf-8")
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    if stop == "budget":
+        fake = FakeProvider(Responder(PARTIAL, ev.fixture_outputs("good")))
+        argv = ["run", "--budget-usd", "0.000001"]
+    else:
+        fake = FakeProvider(_good_then(PARTIAL, 2, LLMError("rate_limited")))
+        argv = ["run"]
+    assert ev.cmd_run(ev.build_parser().parse_args(argv), provider=fake) == 2
+    captured = capsys.readouterr()
+    assert complete.read_text(encoding="utf-8") == before  # the complete record is untouched
+    assert sorted(p.name for p in complete.parent.iterdir()) == [complete.name]
+    path = tmp_path / "tmp" / f"sounding-eval-{stop}-claude-opus-5-5.json"
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert ev.no_measurement_stop(record)[0] == stop and str(path) in captured.out
+    assert "not a measurement" in captured.err and "baseline" in captured.err
+    assert "for reading only" not in captured.out  # not a measurement: not diffed against the complete record
+
+
+def test_cli_run_stopped_at_the_budget_with_out_writes_there(session, monkeypatch, tmp_path, capsys):
+    _fresh_eval_db(session, monkeypatch)
+    monkeypatch.setattr(ev, "_selected", lambda ids: PARTIAL)
+    fake = FakeProvider(Responder(PARTIAL, ev.fixture_outputs("good")))
+    out = tmp_path / "r.json"
+    assert ev.cmd_run(ev.build_parser().parse_args(["run", "--out", str(out), "--budget-usd", "0.000001"]),
+                      provider=fake) == 2
+    assert "STOPPED at --budget-usd on case wglc-chair-consensus" in capsys.readouterr().err
+    assert [c["not_run"] for c in json.loads(out.read_text(encoding="utf-8"))["cases"]] == [None, "budget", "budget",
+                                                                                         "budget"]
+
+
 def test_runner_pauses_between_cases(session):
     sf = get_session_factory()
     cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]]
@@ -687,6 +887,163 @@ def test_runner_pauses_between_cases(session):
     pauses = []
     record = ev.run_cases(sf, client, cases, pause_seconds=1.5, sleep=pauses.append)
     assert record["totals"]["failed_cases"] == 0 and pauses == [1.5]
+
+
+# --- run against run (re-taking the baseline) ----------------------------------------------------------
+
+def _bad_outputs(case_id):
+    return next(b for b in ev.load_fixtures(case_id)[1] if b["target"] == "not_agreed")["outputs"]
+
+
+def _with_cost_and_time(record, cost="0.02", seconds=3.0):
+    for o in record["outputs"]:
+        o["cost_usd"], o["seconds"] = cost, seconds
+    record["elapsed_seconds"] = seconds * len(record["outputs"])
+    return record
+
+
+def _row(page, case_id):
+    return next(line.split() for line in page.splitlines() if line.startswith(case_id + " "))
+
+
+def test_diff_report_lays_out_each_case_cost_and_time():
+    ids = sorted(CASES)
+    broken, fixed, gone = ids[0], ids[1], ids[2]
+    # before: an older record without per-case cost/time, one case failing, one case the new set lacks
+    before = fixture_record(lambda c: _bad_outputs(c.id) if c.id == fixed else ev.load_fixtures(c.id)[0])
+    newcomers = ids[-2:]
+    keep = [i for i in ids if i not in newcomers]
+    before["cases"] = [c for c in before["cases"] if c["id"] in keep]
+    before["outputs"] = [o for o in before["outputs"] if o["id"] in keep]
+    before["totals"] = ev.totals(before["cases"])
+    # after: every case but `gone`, `broken` now fails, with cost and time kept
+    after = fixture_record(lambda c: _bad_outputs(c.id) if c.id == broken else ev.load_fixtures(c.id)[0])
+    after["cases"] = [c for c in after["cases"] if c["id"] != gone]
+    after["outputs"] = [o for o in after["outputs"] if o["id"] != gone]
+    after["totals"] = ev.totals(after["cases"])
+    after["cost_usd"] = "0.7"
+    _with_cost_and_time(after)
+    assert ev.validate_record(before, CASES) == [] and ev.validate_record(after, CASES) == []
+
+    page = ev.diff_report(before, after)
+    assert _row(page, broken)[1:4] == ["ok", "FAIL", "BROKE"]
+    assert _row(page, fixed)[1:4] == ["FAIL", "ok", "fixed"]
+    assert _row(page, gone)[1:4] == ["ok", "-", "gone"]
+    assert all(_row(page, i)[1:4] == ["-", "ok", "new"] for i in newcomers)
+    same = next(i for i in ids if i not in (broken, fixed, gone, *newcomers))
+    row = _row(page, same)
+    assert row[1:4] == ["ok", "ok", "same"] and row[-2:] == ["?>$0.0200", "?>3s"]  # the old record held no cost
+    assert _row(page, newcomers[0])[-2:] == ["$0.0200", "3s"]
+    assert f"BROKE: {broken}" in page and f"fixed: {fixed}" in page and f"gone: {gone}" in page
+    assert f"new: {', '.join(newcomers)}" in page
+    assert "cost:               $0.5 -> $0.7 (+0.2)" in page
+    assert re.search(r"^time: +\? -> \d+s$", page, re.M)
+    assert re.search(rf"^passed: +{len(keep) - 1}/{len(keep)} -> {len(ids) - 2}/{len(ids) - 1}$", page, re.M)
+    assert "note:" not in page  # same prompt, same model
+    assert page.splitlines()[-1].startswith("for reading only")
+
+
+def test_diff_report_flags_a_different_prompt_or_model_and_changed_points():
+    before = _with_cost_and_time(fixture_record(), seconds=2.0)
+    after = copy.deepcopy(before)
+    after["fingerprint"], after["model"] = "0" * 16, "other-model"
+    after["elapsed_seconds"] = before["elapsed_seconds"] + 10
+    target = sorted(CASES)[0]
+    step = next(c for c in after["cases"] if c["id"] == target)["steps"][0]
+    step["points"]["issues"] -= 1
+    after["totals"] = ev.totals(after["cases"])
+    page = ev.diff_report(before, after)
+    assert "note: the prompt differs" in page and "note: the model differs" in page
+    mx = step["max"]["issues"]
+    assert _row(page, target)[4] == f"{mx}>{mx - 1}/{mx}"
+    assert re.search(r"^time: +\d+s -> \d+s \(\+10s\)$", page, re.M)
+
+
+def test_committed_records_can_be_diffed():
+    for path in sorted(ev.RUNS_DIR.glob("*/*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        page = ev.diff_report(record, record)
+        assert "BROKE" not in page and "(+0" in page, path
+
+
+def test_cli_diff(tmp_path, capsys):
+    before, after = tmp_path / "before.json", tmp_path / "after.json"
+    before.write_text(json.dumps(fixture_record()), encoding="utf-8")
+    after.write_text(json.dumps(fixture_record(lambda c: _bad_outputs(c.id))), encoding="utf-8")
+    report = tmp_path / "diff.txt"
+    assert ev.main(["diff", str(before), str(after), "--report", str(report)]) == 0  # for reading: no verdict
+    text = report.read_text(encoding="utf-8")
+    assert text.rstrip() in capsys.readouterr().out
+    assert f"BROKE: {', '.join(c['id'] for c in fixture_record()['cases'])}" in text
+    assert ev.main(["diff", str(before), str(tmp_path / "missing.json")]) == 2
+    assert "cannot diff" in capsys.readouterr().err
+    broken = fixture_record()
+    del broken["totals"]
+    after.write_text(json.dumps(broken), encoding="utf-8")
+    assert ev.main(["diff", str(before), str(after)]) == 2
+
+
+def test_runner_keeps_cost_and_time_per_case(session):
+    sf = get_session_factory()
+    cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]]
+    _, client = fake_client(sf, Responder(cases, ev.fixture_outputs("good")))
+    ticks = iter([0.0, 1.0, 3.5, 4.0, 4.25, 9.0])  # run start, case 1 start/end, case 2 start/end, run end
+    record = ev.run_cases(sf, client, cases, clock=lambda: next(ticks))
+    assert [o["seconds"] for o in record["outputs"]] == [2.5, 0.2]
+    assert record["elapsed_seconds"] == 9.0
+    assert sum(Decimal(o["cost_usd"]) for o in record["outputs"]) == Decimal(record["cost_usd"])
+    assert ev.validate_record(record, CASES) == [] and ev.rescore(record, CASES) == []
+
+
+def test_runner_records_cases_stopped_by_the_budget_as_free_and_instant(session):
+    sf = get_session_factory()
+    cases = [CASES["plus-ones-only"], CASES["wglc-chair-consensus"]]
+    _, client = fake_client(sf, Responder(cases, ev.fixture_outputs("good")))
+    record = ev.run_cases(sf, client, cases, budget_usd=Decimal("0.000001"))
+    stopped = [o for c, o in zip(record["cases"], record["outputs"], strict=True) if c["not_run"] == "budget"]
+    assert stopped and all(o["cost_usd"] == "0" and o["seconds"] == 0.0 for o in stopped)
+
+
+def test_cli_run_diffs_against_the_record_it_replaces(session, monkeypatch, tmp_path, capsys):
+    """Re-taking the baseline, rehearsed with FakeProvider: the earlier record at the output path is
+    read before anything runs, and the new run ends with the one-page diff against it."""
+    _fresh_eval_db(session, monkeypatch)
+    _no_real_provider(monkeypatch)
+    out = tmp_path / "record.json"
+    out.write_text(json.dumps(fixture_record()), encoding="utf-8")  # the previous (all good) run
+    page = tmp_path / "diff.txt"
+    assert ev.main(["run", "--fake", "false-agreement", "--out", str(out), "--diff-report", str(page)]) == 1
+    captured = capsys.readouterr()
+    assert f"will diff against the previous record {out}" in captured.err
+    text = page.read_text(encoding="utf-8")
+    assert text.rstrip() in captured.out
+    ids = [c.id for c in CASES.values()]
+    assert f"BROKE: {', '.join(ids)}" in text
+    assert re.search(rf"^passed: +{len(ids)}/{len(ids)} -> 0/{len(ids)}$", text, re.M)
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["elapsed_seconds"] >= 0 and all("seconds" in o and "cost_usd" in o for o in record["outputs"])
+    assert ev.validate_record(record, CASES) == [] and ev.rescore(record, CASES) == []
+
+
+def test_cli_run_refuses_a_bad_previous_before_sending(session, monkeypatch, tmp_path, capsys):
+    _fresh_eval_db(session, monkeypatch)
+    fake = FakeProvider({})
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    args = ev.build_parser().parse_args(["run", "--out", str(tmp_path / "r.json"), "--previous", str(bad)])
+    assert ev.cmd_run(args, provider=fake) == 2 and fake.calls == 0
+    assert "cannot read" in capsys.readouterr().err
+
+
+def test_cli_run_only_warns_about_a_bad_record_at_the_output_path(session, monkeypatch, tmp_path, capsys):
+    _fresh_eval_db(session, monkeypatch)
+    _no_real_provider(monkeypatch)
+    out = tmp_path / "record.json"
+    out.write_text("{not json", encoding="utf-8")
+    assert ev.main(["run", "--fake", "good", "--out", str(out)]) == 0
+    captured = capsys.readouterr()
+    assert "will not be diffed" in captured.err and "BROKE" not in captured.out and "for reading only" not in captured.out
+    assert ev.validate_record(json.loads(out.read_text(encoding="utf-8")), CASES) == []
 
 
 def test_compare_refuses_invalid_files(tmp_path, capsys):
