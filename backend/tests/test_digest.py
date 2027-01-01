@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from test_select import mksrc, msg, post, prof
 
 from sounding import jobs
-from sounding.cli import format_status, main
+from sounding.cli import format_digest_freshness, format_last_digest, format_status, main
 from sounding.config import Settings, get_settings
 from sounding.db import get_engine, get_session_factory
 from sounding.digest import EVENT_LABELS, build_digest, latest_fire_time, render_digest_text
@@ -361,6 +361,41 @@ def test_cli_digest_show_digest_and_status(session, sf, tmp_path, monkeypatch, c
         assert "profile error" in capsys.readouterr().err
     finally:
         get_settings.cache_clear()
+
+
+def test_status_shows_digest_age_and_overdue_when_scheduler_stopped(session, tmp_path):
+    """A stopped worker/scheduler is visible in `status`: the digest of the latest scheduled period is missing."""
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("ietf:\n  working_groups: [sidrops]\nprofile:\n  language: en\n  digest:\n    schedule: '0 7 * * *'\n")
+    st = settings(profile_path=str(profile))
+    # invalid profile: no crash, says it cannot check
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("bogus: 1\n")
+    assert format_digest_freshness(session, settings(profile_path=str(bad)), NOW) == "digest schedule: cannot check (profile error)"
+    out = format_digest_freshness(session, st, NOW)
+    # never built (a new install): not called overdue, but the expected time and the manual command are shown
+    assert out.startswith("digest schedule: no digest yet; the latest scheduled time was 2026-10-01T22:00+00:00")
+    assert "OVERDUE" not in out and "digest --once" in out
+    # the last digest is the one before: the 07:00 JST run of 10-02 did not happen
+    day = timedelta(days=1)
+    session.add(Digest(period_start=END - 2 * day, period_end=END - day, language="en", body_json={}, created_at=END - day))
+    session.commit()
+    out = format_digest_freshness(session, st, NOW)
+    assert out.startswith("digest schedule: OVERDUE - no digest for the period ending 2026-10-01T22:00+00:00")
+    assert "last period ended 29h00m ago" in out and "schedule '0 7 * * *' Asia/Tokyo" in out
+    assert "built=2026-09-30T22:00+00:00 (29h00m ago)" in format_last_digest(session, NOW)
+    # within the grace after the fire time the run may still be going: not overdue yet
+    assert format_digest_freshness(session, st, END + timedelta(minutes=30)).startswith("digest schedule: up to date")
+    # the digest of the latest period exists: up to date, and the full status has both lines
+    session.add(Digest(period_start=END - day, period_end=END, language="en", body_json={}, created_at=END + timedelta(minutes=2)))
+    session.commit()
+    assert format_digest_freshness(session, st, NOW) == "digest schedule: up to date (schedule '0 7 * * *' Asia/Tokyo)"
+    assert "(4h58m ago)" in format_last_digest(session, NOW)
+    full = format_status(session, st)
+    assert "last digest: id=" in full and "digest schedule:" in full
+    # a bad cron string is reported, not raised
+    profile.write_text("ietf:\n  working_groups: [sidrops]\nprofile:\n  digest:\n    schedule: 'not a cron'\n")
+    assert format_digest_freshness(session, st, NOW).startswith("digest schedule: cannot check")
 
 
 # --- worker -----------------------------------------------------------------------------------------

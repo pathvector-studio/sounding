@@ -7,6 +7,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ## [Unreleased]
 
 ### Added
+- `python -m sounding status`: the `last digest` line now shows when it was built and how long ago, and a new `digest schedule` line says `up to date` or `OVERDUE` when the digest of the latest `profile.digest.schedule` time is still missing an hour later (before the first digest it says `no digest yet` instead), so a stopped worker or scheduler is noticed. Read-only; nothing is sent.
 - `python -m sounding status`: after the per-channel delivery lines, a "failed deliveries" list shows every email or webhook delivery that is still failed (newest first, up to 20) with its digest, attempts, time and error, the same list as the status page. Read-only; resend with `python -m sounding deliver` as before.
 - CLI: `python -m sounding --version` prints the running version, and `python -m sounding status` starts with a `version` line, so an upgrade or restore can be checked against the intended release (`/healthz` is unchanged and still returns only `ok`).
 - Status page: a "Failed deliveries" table lists every email or webhook delivery that is still failed (newest first, up to 20) with its digest, error and attempts, so a failure is not hidden once a later digest is delivered. Also in `/api/status` as `failed_deliveries`. Read-only; resend with `python -m sounding deliver` as before.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
@@ -15,6 +16,7 @@ from sounding.version import app_version
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 RECENT_JOB_RUNS = 10
+DIGEST_GRACE = timedelta(hours=1)  # time a scheduled digest run gets before `status` calls it overdue
 
 
 def alembic_config():
@@ -86,20 +88,63 @@ def format_status(session: Session, settings: Settings | None = None) -> str:
         reason = f" error={last.error}" if last.error else ""
         lines.append(f"last summarize: {last.started_at.isoformat()} {last.status}{reason} counts={last.counts}")
     lines.append(format_last_digest(session))
+    lines.append(format_digest_freshness(session, settings))
     lines += format_delivery_status(session, settings)
     return "\n".join(lines)
 
 
-def format_last_digest(session: Session) -> str:
+def _age(delta: timedelta) -> str:
+    minutes = max(int(delta.total_seconds() // 60), 0)
+    if minutes < 60:
+        return f"{minutes}m"
+    if minutes < 48 * 60:
+        return f"{minutes // 60}h{minutes % 60:02d}m"
+    return f"{minutes // (24 * 60)}d{minutes // 60 % 24}h"
+
+
+def format_last_digest(session: Session, now: datetime | None = None) -> str:
     from sounding.models import Digest
 
     d = session.scalar(select(Digest).order_by(Digest.period_end.desc(), Digest.id.desc()).limit(1))
     if d is None:
         return "last digest: (never)"
     counts = (d.body_json or {}).get("counts", {})
+    now = now or datetime.now(UTC)
     return (
         f"last digest: id={d.id} period={d.period_start.isoformat(timespec='minutes')}..{d.period_end.isoformat(timespec='minutes')} "
-        f"language={d.language} conversations={counts.get('conversations', 0)} items={counts.get('items', 0)}"
+        f"language={d.language} conversations={counts.get('conversations', 0)} items={counts.get('items', 0)} "
+        f"built={d.created_at.isoformat(timespec='minutes')} ({_age(now - d.created_at)} ago)"
+    )
+
+
+def format_digest_freshness(session: Session, settings: Settings, now: datetime | None = None) -> str:
+    """Whether the digest of the latest scheduled period (``profile.digest.schedule``) exists, so a stopped worker
+    or scheduler is visible. A run gets ``DIGEST_GRACE`` after its fire time before it counts as missing."""
+    from sounding.digest import latest_fire_time
+    from sounding.models import Digest
+    from sounding.profile import ProfileError, load_profile
+
+    now = now or datetime.now(UTC)
+    try:
+        schedule = load_profile(settings.profile_path).profile.digest.schedule
+    except ProfileError:
+        return "digest schedule: cannot check (profile error)"
+    try:
+        expected = latest_fire_time(schedule, settings.tz, now - DIGEST_GRACE).astimezone(UTC)
+    except ValueError:
+        return f"digest schedule: cannot check (schedule '{schedule}' did not fire in the last 8 days or is invalid)"
+    last_end = session.scalar(select(func.max(Digest.period_end)))
+    when = f"schedule '{schedule}' {settings.tz}"
+    if last_end is not None and last_end >= expected:
+        return f"digest schedule: up to date ({when})"
+    if last_end is None:  # a new install may not have reached its first scheduled time: not called overdue
+        return (
+            f"digest schedule: no digest yet; the latest scheduled time was {expected.isoformat(timespec='minutes')} "
+            f"({when}). If the worker was running then, check it. Build one by hand: digest --once"
+        )
+    return (
+        f"digest schedule: OVERDUE - no digest for the period ending {expected.isoformat(timespec='minutes')} "
+        f"({when}; last period ended {_age(now - last_end)} ago). Is sounding-worker running? Build it by hand: digest --once"
     )
 
 
