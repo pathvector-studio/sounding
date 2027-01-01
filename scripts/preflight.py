@@ -51,7 +51,7 @@ REQUIRED_FILES = [
 # Markdown whose relative links must point at files that exist.
 LINKED_DOCS = ["*.md", "docs/*.md"]
 INSTALL_REDIRECT = re.compile(
-    r"^/install\.sh\s+https://github\.com/pathvector-studio/sounding/releases/latest/download/install\.sh\s+30[27]\s*$",
+    r"^/install\.sh\s+https://github\.com/storydrift/sounding/releases/latest/download/install\.sh\s+30[27]\s*$",
     re.M,
 )
 MANUAL = [
