@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, make_msgid, parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -61,6 +61,9 @@ RETRY_WINDOW = timedelta(days=3)  # earlier digests older than this (by period e
 # disconnect is not here: the message may have arrived, and a quick second try would likely duplicate it.
 TRANSIENT_ERRORS = frozenset({"connect_error", "http_429", "http_502", "http_503", "http_504"})
 TRANSIENT_RETRY_SECONDS = 10
+# A 429/503 with ``Retry-After`` waits that long instead, but never less than the pause above and never more than
+# this: the delivery row stays locked and the digest job waits meanwhile. A longer ask is cut to this cap.
+RETRY_AFTER_MAX_SECONDS = 60
 _sleep = time.sleep  # tests replace this
 NOTE_RESERVE = 20  # room for the "... +n / m" line
 WEBHOOK_LIMIT = 1990  # Discord's content limit is 2000 characters
@@ -71,9 +74,10 @@ SENDERS: dict[str, Callable[[Settings, dict[str, Any], str, int], None]] = {}  #
 class DeliveryError(Exception):
     """A failed delivery. ``code`` is a fixed token that is safe to store and show."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, retry_after: float | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.retry_after = retry_after  # seconds the receiver asked to wait (Retry-After), if it said so
 
 
 # --- configuration -------------------------------------------------------------------------------
@@ -351,7 +355,24 @@ def send_webhook(settings: Settings, body: dict[str, Any], language: str, digest
     except Exception:  # noqa: BLE001 - the message of an httpx error may contain the URL
         raise DeliveryError("http_error") from None
     if not 200 <= resp.status_code < 300:
-        raise DeliveryError(f"http_{resp.status_code}")
+        wait = parse_retry_after(resp.headers.get("retry-after")) if resp.status_code in (429, 503) else None
+        raise DeliveryError(f"http_{resp.status_code}", retry_after=wait)
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """Seconds from a ``Retry-After`` value (delay-seconds or an HTTP-date, RFC 9110 10.2.3); None when absent or bad."""
+    v = (value or "").strip()
+    if not v:
+        return None
+    if v.isascii() and v.isdigit():
+        return float(v)
+    try:
+        when = parsedate_to_datetime(v)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max((when - (now or datetime.now(UTC))).total_seconds(), 0.0)
 
 
 SENDERS.update(email=send_email, webhook=send_webhook)
@@ -378,28 +399,37 @@ def failed_deliveries(session: Session, limit: int = FAILED_DELIVERIES_SHOWN) ->
     return list(session.scalars(select(Delivery).where(Delivery.status == "failed").order_by(*NEWEST_DELIVERY_FIRST).limit(limit)))
 
 
-def _send_once(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> str | None:
+def _send_once(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> tuple[str | None, float | None]:
+    """(error token or None, the Retry-After seconds the receiver gave or None)."""
     try:
         SENDERS[channel](settings, body, language, digest_id)
     except DeliveryError as exc:
-        return exc.code
+        return exc.code, exc.retry_after
     except Exception as exc:  # noqa: BLE001 - never let a channel stop the job; the type name only
         log.error("digest %d: %s delivery crashed: %s", digest_id, channel, type(exc).__name__)
-        return "error"
-    return None
+        return "error", None
+    return None, None
+
+
+def _retry_pause(retry_after: float | None) -> float:
+    """The pause before the in-run retry: ``Retry-After`` kept between ``TRANSIENT_RETRY_SECONDS`` and the cap."""
+    if retry_after is None:
+        return TRANSIENT_RETRY_SECONDS
+    return min(max(retry_after, TRANSIENT_RETRY_SECONDS), RETRY_AFTER_MAX_SECONDS)
 
 
 def _attempt(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> str | None:
     """None when sent, else the error token. A transient error (``TRANSIENT_ERRORS``) is tried once more after
-    ``TRANSIENT_RETRY_SECONDS``; both tries together count as one attempt."""
+    ``TRANSIENT_RETRY_SECONDS`` (or the receiver's ``Retry-After``, capped); both tries together count as one attempt."""
     err = config_error(settings, channel)
     if err:
         return err
-    err = _send_once(settings, channel, body, language, digest_id)
+    err, retry_after = _send_once(settings, channel, body, language, digest_id)
     if err in TRANSIENT_ERRORS:
-        log.warning("digest %d: %s delivery got %s, trying once more in %ds", digest_id, channel, err, TRANSIENT_RETRY_SECONDS)
-        _sleep(TRANSIENT_RETRY_SECONDS)
-        err = _send_once(settings, channel, body, language, digest_id)
+        pause = _retry_pause(retry_after)
+        log.warning("digest %d: %s delivery got %s, trying once more in %ds", digest_id, channel, err, pause)
+        _sleep(pause)
+        err, _ = _send_once(settings, channel, body, language, digest_id)
     return err
 
 

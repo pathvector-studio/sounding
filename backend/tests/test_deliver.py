@@ -16,7 +16,9 @@ import socketserver
 import ssl
 import subprocess
 import threading
-from datetime import timedelta
+import time
+from datetime import UTC, datetime, timedelta
+from email.utils import formatdate
 
 import httpx
 import pytest
@@ -155,7 +157,7 @@ def smtp(monkeypatch):
 
 
 class Hook:
-    """httpx.MockTransport that records requests and answers from ``responses`` (a status or an exception)."""
+    """httpx.MockTransport that records requests and answers from ``responses`` (a status, (status, headers) or an exception)."""
 
     def __init__(self, *responses) -> None:
         self.responses = list(responses) or [204]
@@ -166,6 +168,8 @@ class Hook:
         r = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
         if isinstance(r, Exception):
             raise r
+        if isinstance(r, tuple):
+            return httpx.Response(r[0], headers=r[1])
         return httpx.Response(r)
 
     @property
@@ -560,6 +564,44 @@ def test_transient_error_twice_is_one_failed_attempt_and_retried_next_run(sessio
     assert rows(session)[(first.digest_id, "webhook")].attempts == 1
     second = run(sf, s)
     assert second.delivery == "webhook=sent" and h.n == 3
+
+
+@pytest.mark.parametrize("status,header,pause", [
+    (429, "30", 30),            # honoured
+    (503, "45", 45),
+    (429, "3600", deliver.RETRY_AFTER_MAX_SECONDS),  # a long ask is capped, not waited out
+    (503, "2", deliver.TRANSIENT_RETRY_SECONDS),     # never sooner than the usual pause
+    (429, "soon", deliver.TRANSIENT_RETRY_SECONDS),  # unreadable: the usual pause
+    (429, "", deliver.TRANSIENT_RETRY_SECONDS),
+])
+def test_retry_after_sets_the_in_run_pause_within_bounds(session, sf, monkeypatch, no_pause, status, header, pause):
+    h = use_hook(monkeypatch, (status, {"Retry-After": header}), 204)
+    rep = run(sf, webhook_cfg())
+    assert rep.delivery == "webhook=sent" and h.n == 2 and no_pause == [pause]
+    assert rows(session)[(rep.digest_id, "webhook")].attempts == 1
+
+
+def test_retry_after_as_http_date_is_honoured(session, sf, monkeypatch, no_pause):
+    h = use_hook(monkeypatch, (503, {"Retry-After": formatdate(time.time() + 40, usegmt=True)}), 204)
+    rep = run(sf, webhook_cfg())
+    assert rep.delivery == "webhook=sent" and h.n == 2 and len(no_pause) == 1 and 30 <= no_pause[0] <= 40
+
+
+@pytest.mark.parametrize("status,tries,pauses", [(502, 2, [deliver.TRANSIENT_RETRY_SECONDS]), (500, 1, [])])
+def test_retry_after_is_ignored_on_statuses_other_than_429_and_503(session, sf, monkeypatch, no_pause, status, tries, pauses):
+    h = use_hook(monkeypatch, (status, {"Retry-After": "50"}), 204)
+    run(sf, webhook_cfg())
+    assert h.n == tries and no_pause == pauses  # a 500 is still not retried in the same run
+
+
+def test_parse_retry_after():
+    now = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)
+    assert deliver.parse_retry_after("120", now) == 120
+    assert deliver.parse_retry_after(" 0 ", now) == 0
+    assert deliver.parse_retry_after("Sat, 02 Jan 2027 12:01:30 GMT", now) == 90
+    assert deliver.parse_retry_after("Sat, 02 Jan 2027 11:00:00 GMT", now) == 0  # in the past
+    for bad in (None, "", "-5", "1.5", "²", "tomorrow", "Sat, 99 Foo 2027"):
+        assert deliver.parse_retry_after(bad, now) is None
 
 
 @pytest.mark.parametrize("first,code", [(500, "http_500"), (404, "http_404"), (httpx.ReadTimeout("slow"), "timeout")])
