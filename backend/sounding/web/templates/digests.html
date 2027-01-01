@@ -10,7 +10,7 @@
   <li>
     <a href="/digests/{{ d.id }}">{{ d.period_start|dt }} - {{ d.period_end|dt }}</a>
     <span class="meta">
-      {% if d.quiet %}{{ t.quiet }}{% else %}{{ t.conversations }}: {{ d.counts.get("conversations", 0) }} / {{ t.articles }}: {{ d.counts.get("items", 0) }}{% endif %}
+      {% if d.quiet %}{{ t.quiet_unverified if d.counts.get("sources_not_fetched") else t.quiet }}{% else %}{{ t.conversations }}: {{ d.counts.get("conversations", 0) }} / {{ t.articles }}: {{ d.counts.get("items", 0) }}{% endif %}
     </span>
   </li>
 {% endfor %}

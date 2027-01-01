@@ -303,6 +303,18 @@ def test_quiet_digest_shows_quiet_text(session, tmp_path):
     assert "No activity in this period" in client(tmp_path, login=True).get("/").text
 
 
+def test_quiet_digest_without_successful_fetch_says_it_may_be_incomplete(session, tmp_path):
+    body = {"period": {"start": "2026-10-01T07:00+09:00", "end": "2026-10-02T07:00+09:00", "tz": "Asia/Tokyo"}, "language": "en",
+            "generated_at": "x", "quiet": True, "health": [{"kind": "sources_not_fetched", "detail": "1"}],
+            "conversations": [], "events": [], "items": [], "counts": {"sources_not_fetched": 1}}
+    session.add(Digest(period_start=END - timedelta(hours=24), period_end=END, language="en", body_json=body))
+    session.commit()
+    c = client(tmp_path, login=True)
+    for page in (c.get("/").text, c.get("/digests").text):
+        assert "may be missing activity" in page and "ran normally" not in page
+    assert "1 source(s) had no successful fetch" in c.get("/").text
+
+
 def test_unfinished_digest_is_hidden(session, tmp_path):
     session.add(Digest(period_start=END - timedelta(hours=24), period_end=END, language="en", body_json={}))
     session.commit()

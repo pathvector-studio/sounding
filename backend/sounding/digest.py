@@ -18,6 +18,10 @@ scheduled time therefore rebuilds the previous digest.
      "items": [{"id", "title", "url", "feed", "summary" | null}],
      "counts": {...}}
 
+``quiet`` means nothing to show. ``health`` has ``sources_not_fetched`` (and ``counts.sources_not_fetched`` > 0) when an
+enabled source had no successful fetch in the period; a quiet digest then says it may be incomplete
+(``quiet_text_key``) instead of "ran normally", so a broken fetch does not read as a day without news.
+
 ``counts.quality_problems`` is the number of problems ``sounding.digestcheck.check_digest`` found (missing
 source link, empty summary, duplicate entry); each one is logged at WARNING. ``show-digest --check`` lists them.
 """
@@ -135,6 +139,18 @@ def _health(session: Session, client: LLMClient | None, start: datetime, end: da
         skipped += int((run.counts or {}).get("budget_skipped") or 0)
     if skipped:
         out.append({"kind": "budget_skipped", "detail": str(skipped)})
+    # An enabled source with no successful fetch in the period (all failed, skipped or none ran) may hide activity,
+    # so a quiet digest must not read as "nothing happened".
+    fetched_ok = select(JobRun.source_id).where(
+        JobRun.job == "fetch", JobRun.status == "ok", JobRun.started_at >= start, JobRun.started_at < end,
+        JobRun.source_id.is_not(None),
+    )
+    not_fetched = session.scalar(
+        select(func.count()).select_from(Source)
+        .where(Source.enabled.is_(True), Source.id.not_in(fetched_ok))
+    ) or 0
+    if not_fetched:
+        out.append({"kind": "sources_not_fetched", "detail": str(not_fetched)})
     if client is None:
         out.append({"kind": "llm_disabled", "detail": ""})
     return out
@@ -272,6 +288,7 @@ def build_digest(
                 "conversation_candidates": res.counts.get("conversation_candidates", 0),
                 "item_candidates": res.counts.get("item_candidates", 0),
                 "items_with_summary": sum(1 for i in items if i["summary"]),
+                "sources_not_fetched": next((int(h["detail"]) for h in health if h["kind"] == "sources_not_fetched"), 0),
             }
             body = {
                 "period": {"start": start.astimezone(zone).isoformat(timespec="minutes"),
@@ -303,6 +320,9 @@ _TEXT = {
     "en": {
         "title": "Sounding digest", "health": "Health", "conversations": "Active conversations",
         "events": "Procedural updates", "items": "Related articles", "quiet": "No activity in this period (the digest ran normally).",
+        "quiet_unverified": "Nothing new was found, but some sources were not fetched successfully in this period (see Health): "
+                            "this digest may be missing activity.",
+        "sources_not_fetched": "{d} source(s) had no successful fetch in this period",
         "new": "{n} new messages", "new1": "1 new message", "changed": "Changed since last", "no_state": "(no summary yet)", "latest": "Latest message",
         "web": "Details", "participants": "Participants",
         "job_failed": "Job failed: {d}", "budget_skipped": "{d} conversation(s) not summarized: daily LLM budget exceeded",
@@ -311,12 +331,20 @@ _TEXT = {
     "ja": {
         "title": "Sounding ダイジェスト", "health": "健康状態", "conversations": "動きがあった会話",
         "events": "手続きの更新", "items": "関連記事", "quiet": "この期間は動きがありませんでした（ダイジェストは正常に動いています）。",
+        "quiet_unverified": "新着は見つかりませんでしたが、この期間に取得できなかった情報源があります（健康状態を参照）。"
+                            "動きを取りこぼしている可能性があります。",
+        "sources_not_fetched": "{d} 件の情報源をこの期間に取得できていません",
         "new": "新着 {n} 件", "changed": "前回から", "no_state": "（まだ要約なし）", "latest": "最新のメッセージ",
         "web": "詳細", "participants": "参加者",
         "job_failed": "ジョブが失敗: {d}", "budget_skipped": "{d} 件の会話を要約していません（LLM の日次予算超過）",
         "llm_disabled": "LLM が無効です（LLM_PROVIDER=none）。要約は作られていません",
     },
 }
+
+
+def quiet_text_key(body: dict[str, Any]) -> str:
+    """``quiet_unverified`` when some source was not fetched in the period, else ``quiet`` (text key for a quiet body)."""
+    return "quiet_unverified" if (body.get("counts") or {}).get("sources_not_fetched") else "quiet"
 
 
 def _when(iso: str) -> str:
@@ -334,7 +362,7 @@ def render_digest_text(body: dict[str, Any], language: str) -> str:
         for h in body["health"]:
             lines.append("- " + t.get(h["kind"], h["kind"]).format(d=h.get("detail", "")))
     if body.get("quiet"):
-        lines += ["", t["quiet"]]
+        lines += ["", t[quiet_text_key(body)]]
     if body.get("conversations"):
         lines += ["", f"[{t['conversations']}]"]
         for c in body["conversations"]:
