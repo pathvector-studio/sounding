@@ -103,9 +103,21 @@ def format_last_digest(session: Session) -> str:
     )
 
 
-def format_delivery_status(session: Session, settings: Settings) -> list[str]:
-    """One line per enabled channel: the last delivery status. Never prints the webhook URL or an address."""
+def _delivery_detail(d) -> str:
+    """``digest=.. attempts=.. at=.. [error=..]``: the error is a fixed token, never the webhook URL or an address."""
     from sounding.deliver import gave_up
+
+    when = d.last_attempt_at.isoformat(timespec="minutes") if d.last_attempt_at else "-"
+    err = f" error={d.error}" if d.error else ""
+    if gave_up(d.status, d.attempts):
+        err += f" (no more automatic retries; resend: deliver --digest {d.digest_id} --channel {d.channel})"
+    return f"digest={d.digest_id} attempts={d.attempts} at={when}{err}"
+
+
+def format_delivery_status(session: Session, settings: Settings) -> list[str]:
+    """One line per enabled channel: the last delivery status; then every delivery still failed, so a failure behind
+    a later success is not hidden. Never prints the webhook URL or an address."""
+    from sounding.deliver import FAILED_DELIVERIES_SHOWN, NEWEST_DELIVERY_FIRST, failed_deliveries
     from sounding.models import Delivery
 
     lines = []
@@ -113,18 +125,17 @@ def format_delivery_status(session: Session, settings: Settings) -> list[str]:
         if channel in ("web", "atom"):
             lines.append(f"delivery {channel}: in the database (nothing to send)")
             continue
-        d = session.scalar(
-            select(Delivery).where(Delivery.channel == channel)
-            .order_by(Delivery.last_attempt_at.desc().nulls_last(), Delivery.id.desc()).limit(1)
-        )
+        d = session.scalar(select(Delivery).where(Delivery.channel == channel).order_by(*NEWEST_DELIVERY_FIRST).limit(1))
         if d is None:
             lines.append(f"delivery {channel}: (never)")
             continue
-        when = d.last_attempt_at.isoformat(timespec="minutes") if d.last_attempt_at else "-"
-        err = f" error={d.error}" if d.error else ""
-        if gave_up(d.status, d.attempts):
-            err += f" (no more automatic retries; resend: deliver --digest {d.digest_id} --channel {channel})"
-        lines.append(f"delivery {channel}: {d.status} digest={d.digest_id} attempts={d.attempts} at={when}{err}")
+        lines.append(f"delivery {channel}: {d.status} {_delivery_detail(d)}")
+    failed = failed_deliveries(session)
+    if not failed:
+        lines.append("failed deliveries: (none)")
+    else:
+        lines.append(f"failed deliveries (newest first, up to {FAILED_DELIVERIES_SHOWN}):")
+        lines += [f"  {d.channel} {_delivery_detail(d)}" for d in failed]
     return lines
 
 

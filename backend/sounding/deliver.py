@@ -367,6 +367,17 @@ def gave_up(status: str | None, attempts: int | None) -> bool:
     return status == "failed" and (attempts or 0) >= MAX_ATTEMPTS
 
 
+FAILED_DELIVERIES_SHOWN = 20
+NEWEST_DELIVERY_FIRST = (Delivery.last_attempt_at.desc().nulls_last(), Delivery.id.desc())
+
+
+def failed_deliveries(session: Session, limit: int = FAILED_DELIVERIES_SHOWN) -> list[Delivery]:
+    """Every delivery still failed (not resent since), newest first: a failure behind a later success stays in view.
+
+    Read by the status page, ``/api/status`` and ``python -m sounding status``."""
+    return list(session.scalars(select(Delivery).where(Delivery.status == "failed").order_by(*NEWEST_DELIVERY_FIRST).limit(limit)))
+
+
 def _send_once(settings: Settings, channel: str, body: dict[str, Any], language: str, digest_id: int) -> str | None:
     try:
         SENDERS[channel](settings, body, language, digest_id)

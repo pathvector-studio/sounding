@@ -7,6 +7,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ## [Unreleased]
 
 ### Added
+- `python -m sounding status`: after the per-channel delivery lines, a "failed deliveries" list shows every email or webhook delivery that is still failed (newest first, up to 20) with its digest, attempts, time and error, the same list as the status page. Read-only; resend with `python -m sounding deliver` as before.
 - CLI: `python -m sounding --version` prints the running version, and `python -m sounding status` starts with a `version` line, so an upgrade or restore can be checked against the intended release (`/healthz` is unchanged and still returns only `ok`).
 - Status page: a "Failed deliveries" table lists every email or webhook delivery that is still failed (newest first, up to 20) with its digest, error and attempts, so a failure is not hidden once a later digest is delivered. Also in `/api/status` as `failed_deliveries`. Read-only; resend with `python -m sounding deliver` as before.
 - Digest quality check: every built digest is checked for entries without a source link, summaries that exist but are empty, and the same conversation, article or event listed twice. Each problem is logged at WARNING and counted in `counts.quality_problems`; `show-digest [ID] --check` lists them and exits 1 if there are any. A conversation or article that is not summarized yet (e.g. `LLM_PROVIDER=none`) is not a problem.
