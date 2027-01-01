@@ -62,12 +62,19 @@ awk '/^## \[X.Y.Z\]/{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > /tmp/notes.md
 gh release create vX.Y.Z --title "vX.Y.Z" --notes-file /tmp/notes.md --latest install.sh
 ```
 
-`install.sh` を添付することで、`https://sounding.storydrift.dev/install.sh` がそれを配る（サイトは `releases/latest/download/install.sh` に転送する）。0.x も通常のリリースとして公開し（「Pre-release」にしない）、最新のものに Latest が付くようにする。rc は `--prerelease --latest=false`。
+**末尾の `install.sh` は必須の asset**。`https://sounding.storydrift.dev/install.sh` はそれを配る（サイトは `releases/latest/download/install.sh` に転送する）ので、`install.sh` のない Release に Latest が付くとインストーラの入口が 404 になる。Web UI で Release を作るときも、公開の前にタグの `install.sh` を添付する。忘れたら、タグを checkout した状態ですぐ添付する：
+
+```bash
+git switch --detach vX.Y.Z && gh release upload vX.Y.Z install.sh
+```
+
+公開すると **Release assets** のワークフロー（`.github/workflows/release-assets.yml`、`scripts/check-release-assets.sh`）が走り、`install.sh` がないか、タグの `install.sh` と中身が違えば失敗する。通ったことを確かめる。asset を直したら、Actions → Release assets → Run workflow にタグを入れて再実行するか、手元で `scripts/check-release-assets.sh vX.Y.Z` を実行する（読むだけで、Release は変えない）。0.x も通常のリリースとして公開し（「Pre-release」にしない）、最新のものに Latest が付くようにする。rc は `--prerelease --latest=false`。
 
 Release を公開したタグは動かさない・消さない。誤りは次の PATCH で直す（Release を作る前で、誰も取っていないタグなら、消して付け直してよい）。
 
 ## 4. 公開のあと
 
+- [ ] `vX.Y.Z` の **Release assets** のワークフローが通っている（`install.sh` が添付され、タグのものと一致）。
 - [ ] `curl -sSLI https://sounding.storydrift.dev/install.sh` が新しいリリースの `install.sh` に転送され、`curl -sSL https://sounding.storydrift.dev/install.sh | SOUNDING_NO_START=1 bash` が `vX.Y.Z` を選ぶ。
 - [ ] GitHub Release へのリンクを付けて告知する。
 
