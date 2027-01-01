@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sounding — 議論の現在地を毎朝届けるダイジェスト</title>
 <meta name="description" content="IETF メーリングリストと RSS から、あなたの興味に合うものだけを選び、スレッドごとに「議論の現在地」（争点・合意・未決着・前回からの変化）を要約して届けるセルフホスト型ダイジェスト。">
-<link rel="alternate" hreflang="en" href="https://sounding.pathvector.dev/en/">
+<link rel="canonical" href="https://sounding.storydrift.dev/">
+<link rel="alternate" hreflang="ja" href="https://sounding.storydrift.dev/">
+<link rel="alternate" hreflang="en"href="https://sounding.storydrift.dev/en/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230b5cad%27/%3E%3Cpath d=%27M4 12q6-4 12 0t12 0M4 20q6-4 12 0t12 0%27 stroke=%27white%27 stroke-width=%273%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -15,7 +17,7 @@
 <main>
 <h1>Sounding — where the discussion stands</h1>
 <p class="lead">追いかける議論が今どこまで来たかを、毎朝のダイジェストで確かめる。セルフホスト型、まずはネットワークエンジニア向け。</p>
-<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<pre><code>curl -sSL https://sounding.storydrift.dev/install.sh | bash</code></pre>
 <p class="links"><a href="#install">インストール</a> · <a href="https://github.com/pathvector-studio/sounding">GitHub</a> · <a href="https://github.com/pathvector-studio/sounding/releases/latest">最新リリース</a> · <a href="https://github.com/pathvector-studio/sounding#readme">ドキュメント</a></p>
 
 <h2>Sounding とは</h2>
@@ -54,7 +56,7 @@
 
 <h2 id="install">インストール</h2>
 <p>Docker Compose が必要です。</p>
-<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<pre><code>curl -sSL https://sounding.storydrift.dev/install.sh | bash</code></pre>
 <p>最新リリースを取得し、秘密の値を生成した <code>.env</code> を作って起動します。聞かれるのは取得時の連絡先と、任意の LLM プロバイダーとキーだけです。もう一度実行すると更新になり、<code>.env</code> はそのまま残ります。</p>
 <p>このアドレスは最新リリースに添付した <code>install.sh</code> に転送されます。実行前に中身を読めます：<a href="https://github.com/pathvector-studio/sounding/releases/latest">最新リリース</a>、またはリポジトリの <a href="https://github.com/pathvector-studio/sounding/blob/main/install.sh"><code>install.sh</code></a>。設定と使い方は <a href="https://github.com/pathvector-studio/sounding#readme">README</a>（日本語）にあります。</p>
 

@@ -37,7 +37,8 @@ EMAIL_ALLOWED = re.compile(
     r"@(([a-z0-9-]+\.)*example\.(com|org|net)|users\.noreply\.github\.com|anthropic\.com|github\.com)$|^noreply@",
     re.I,
 )
-PUBLIC_HOSTS = {"sounding.pathvector.dev"}
+# The introduction site, and its old domain (kept for now, redirects to the new one).
+PUBLIC_HOSTS = {"sounding.storydrift.dev", "sounding.pathvector.dev"}
 MDNS_ALLOWED: set[str] = set()
 HOME_PLACEHOLDERS = {"you", "me", "user", "username", "runner", "example", "<you>"}
 # Commits already on the public main whose message has a known, accepted finding: {sha: reason}.
@@ -48,7 +49,7 @@ IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.]|/\d)")
 MDNS = re.compile(r"(?<![\w.-])([A-Za-z0-9][A-Za-z0-9-]*\.local)(?![\w.-])")
 HOME = re.compile(r"(?:/Users|/home)/([A-Za-z0-9][A-Za-z0-9._-]*)")
 TAILNET = re.compile(r"\b[a-z0-9-]+\.(?:tail[0-9a-f]+|[a-z0-9-]+)\.ts\.net\b")
-OWN_DOMAIN = re.compile(r"\b(?:[a-z0-9-]+\.)+pathvector\.dev\b")
+OWN_DOMAIN = re.compile(r"\b(?:[a-z0-9-]+\.)+(?:pathvector|storydrift)\.dev\b")
 # Values shaped like secrets. Only the kind is reported, never the value.
 SECRETS = [
     ("JWT or Cloudflare tunnel token", re.compile(r"\beyJ[A-Za-z0-9_-]{30,}")),

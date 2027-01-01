@@ -87,7 +87,7 @@ jobs:
           uv run pytest -q -rs -p no:cacheprovider | tee pytest.log
           if grep -qi "skipped" pytest.log; then echo "::error::tests were skipped"; exit 1; fi
 
-  # install.sh (served through https://sounding.pathvector.dev/install.sh from the latest Release): lint, then
+  # install.sh (served through https://sounding.storydrift.dev/install.sh from the latest Release): lint, then
   # prepare an install of this commit without a terminal and without starting anything.
   installer:
     runs-on: ubuntu-latest

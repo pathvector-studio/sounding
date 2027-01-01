@@ -1,13 +1,22 @@
 # The introduction site (site/), deployed as a Worker with static assets, like the other pathvector sites.
 # Pushing to main deploys it through Workers Builds (RELEASING.md "Site"). By hand: npx wrangler deploy
-# (needs `npx wrangler login` once). No Worker script and no secrets: only the files in site/.
+# (needs `npx wrangler login` once). No secrets. The Worker script (site-worker.js) only sends the old
+# domain to the new one with a 301; the pages themselves are the files in site/.
 name = "sounding"
+main = "site-worker.js"
 compatibility_date = "2026-10-01"
 
-# Custom domain: wrangler creates the DNS record and certificate on deploy.
+# Custom domains: wrangler creates the DNS record and certificate on deploy (each zone must be in the
+# same Cloudflare account). sounding.storydrift.dev is the site; sounding.pathvector.dev stays for now
+# and only redirects (301) to it.
 routes = [
+  { pattern = "sounding.storydrift.dev", custom_domain = true },
   { pattern = "sounding.pathvector.dev", custom_domain = true },
 ]
 
 [assets]
 directory = "./site"
+binding = "ASSETS"
+# Run the Worker before the assets, so requests to the old host are redirected even for paths that
+# exist in site/.
+run_worker_first = true

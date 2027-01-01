@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sounding — where the discussion stands</title>
 <meta name="description" content="A self-hosted daily digest that tells you where each IETF mailing-list thread stands (what is contested, agreed, still open, and what moved), plus RSS items, filtered by your interest profile.">
-<link rel="alternate" hreflang="ja" href="https://sounding.pathvector.dev/">
+<link rel="canonical" href="https://sounding.storydrift.dev/en/">
+<link rel="alternate" hreflang="ja" href="https://sounding.storydrift.dev/">
+<link rel="alternate" hreflang="en" href="https://sounding.storydrift.dev/en/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230b5cad%27/%3E%3Cpath d=%27M4 12q6-4 12 0t12 0M4 20q6-4 12 0t12 0%27 stroke=%27white%27 stroke-width=%273%27 fill=%27none%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -15,7 +17,7 @@
 <main>
 <h1>Sounding — where the discussion stands</h1>
 <p class="lead">A morning digest that tells you how far the discussions you follow have got. Self-hosted, for network engineers first.</p>
-<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<pre><code>curl -sSL https://sounding.storydrift.dev/install.sh | bash</code></pre>
 <p class="links"><a href="#install">Install</a> · <a href="https://github.com/pathvector-studio/sounding">GitHub</a> · <a href="https://github.com/pathvector-studio/sounding/releases/latest">Latest release</a> · <a href="https://github.com/pathvector-studio/sounding#readme">Docs (Japanese)</a></p>
 
 <h2>What Sounding is</h2>
@@ -54,7 +56,7 @@
 
 <h2 id="install">Install</h2>
 <p>Docker Compose is required.</p>
-<pre><code>curl -sSL https://sounding.pathvector.dev/install.sh | bash</code></pre>
+<pre><code>curl -sSL https://sounding.storydrift.dev/install.sh | bash</code></pre>
 <p>It fetches the latest release, creates <code>.env</code> with generated secrets and starts the stack. It only asks for a fetch contact and, optionally, an LLM provider and key. Running it again updates and leaves <code>.env</code> alone.</p>
 <p>This address redirects to the <code>install.sh</code> attached to the latest release. You can read it first: <a href="https://github.com/pathvector-studio/sounding/releases/latest">latest release</a>, or <a href="https://github.com/pathvector-studio/sounding/blob/main/install.sh"><code>install.sh</code></a> in the repository. Setup and usage are in the <a href="https://github.com/pathvector-studio/sounding#readme">README</a> (Japanese, with an English summary).</p>
 

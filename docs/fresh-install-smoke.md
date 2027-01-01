@@ -41,6 +41,6 @@ scripts/smoke-fresh-install.sh --keep     # 終わっても消さない（消し
 
 ## 限界
 - 取得するのはコミット済みの内容だけ（`install.sh` が clone する）。作業ツリーの未コミットの変更は入らない。
-- `curl -sSL https://sounding.pathvector.dev/install.sh | bash` の配布経路（Release のアセット、サイトの転送）は確かめない。
+- `curl -sSL https://sounding.storydrift.dev/install.sh | bash` の配布経路（Release のアセット、サイトの転送）は確かめない。
 - 実チャネル（Discord / Slack）の見た目と Tailscale のモードは `docs/manual-checks.md`。
 - CI では回さない（イメージのビルドと分の境目の待ちで数分かかるため）。手で回して結果を PR か `STATUS.md` に書く。

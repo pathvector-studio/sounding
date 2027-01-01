@@ -248,12 +248,12 @@ class LLMProvider(Protocol):
 | `STATUS.md` | 進行中／承認待ち／予定／詰まり／直近の完了（biblioflow と同形式） |
 | コンテナ | `read_only: true`、`no-new-privileges`、ログのローテーション、`restart: unless-stopped`、内部ネットワークと外向けネットワークを分離。LLM キーは worker だけに渡す |
 | 公開モード | A. LAN（http）／ B. Tailscale／ C. Cloudflare Tunnel（＋Access）の 3 つを README に書く |
-| install（将来像） | `curl -sSL https://sounding.pathvector.dev/install.sh \| bash`。clone → `.env` 生成（シークレット生成、LLM プロバイダとキーを対話で聞く、キー未設定でも起動はできる）→ `docker compose up -d`。環境変数 `SOUNDING_DIR` / `SOUNDING_REF` / `SOUNDING_PORT` / `SOUNDING_NO_START` で上書き（biblioflow の install.sh と同じ形） |
+| install（将来像） | `curl -sSL https://sounding.storydrift.dev/install.sh \| bash`。clone → `.env` 生成（シークレット生成、LLM プロバイダとキーを対話で聞く、キー未設定でも起動はできる）→ `docker compose up -d`。環境変数 `SOUNDING_DIR` / `SOUNDING_REF` / `SOUNDING_PORT` / `SOUNDING_NO_START` で上書き（biblioflow の install.sh と同じ形） |
 | バックアップ | `pg_dump` の日次スナップショット（biblioflow と同じスクリプトの型を流用） |
 | 自己検査 | 先行事例の発想を取り込み、各ジョブの成否・取得件数・LLM 失敗を `job_runs` に記録。失敗時は配信チャネルに通知。Web UI に「最後に成功した時刻」を表示 |
 | 紹介サイト | **同じリポジトリの `site/`** に静的サイトとして置く（2026-11-07 決定、4.4） |
 
-### 4.4 紹介サイト（`sounding.pathvector.dev`）
+### 4.4 紹介サイト（`sounding.storydrift.dev`）
 
 biblioflow はアプリ（biblioflow）とサイト（biblioflow-web）を別リポジトリに分けているが、Sounding では**分けない**。
 
@@ -353,7 +353,7 @@ MVP の後は 1.4 の拡張を順に（`specs/roadmap.md`）。各段は着手�
 
 ### 選定理由
 
-`sounding` は、プロダクトの核である「一次情報の海の中で議論の現在地を確かめる」を比喩として一語で表し、さらに IETF の合意形成（意見を探る＝sound out）にも掛かる。ネットワーク・ルーティングの直接の用語ではないが、PathVector（経路）の世界観の航海の比喩と相性が良い。同業界の著名製品との衝突が見当たらず、`pathvector-studio/sounding`・`sounding.pathvector.dev`・`sounding-worker` のようにそのまま使える。
+`sounding` は、プロダクトの核である「一次情報の海の中で議論の現在地を確かめる」を比喩として一語で表し、さらに IETF の合意形成（意見を探る＝sound out）にも掛かる。ネットワーク・ルーティングの直接の用語ではないが、PathVector（経路）の世界観の航海の比喩と相性が良い。同業界の著名製品との衝突が見当たらず、`pathvector-studio/sounding`・`sounding.storydrift.dev`・`sounding-worker` のようにそのまま使える。
 
 弱点は一般名詞ゆえの検索性で、これは「Sounding — where the discussion stands」のような説明的な副題を常に添えて補う。
 
