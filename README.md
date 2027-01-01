@@ -2,7 +2,7 @@
 
 > 一次情報の「議論の現在地」を測る、技術者向けのセルフホスト型ダイジェスト。
 
-**In English:** Sounding is a self-hosted daily digest for network engineers. It fetches the IETF mailing lists and RSS / Atom feeds you choose, keeps what matches your interest profile, and summarizes, per thread, where the discussion stands (what is contested, what is agreed, what is still open), with links to the sources. It runs with Docker Compose on your machine and uses your own key for Anthropic, OpenAI or an OpenAI-compatible server set with `LLM_API_BASE` (the default sends nothing to an LLM). Preview release; the documentation is in Japanese. Overview in English: https://sounding.pathvector.dev/en/ — install: `curl -sSL https://sounding.pathvector.dev/install.sh | bash`. Security reports: [SECURITY.md](SECURITY.md). Questions and bugs: [GitHub Issues](https://github.com/pathvector-studio/sounding/issues). MIT licensed.
+**In English:** Sounding is a self-hosted daily digest for network engineers. It fetches the IETF mailing lists and RSS / Atom feeds you choose, keeps what matches your interest profile, and summarizes, per thread, where the discussion stands (what is contested, what is agreed, what is still open), with links to the sources. It runs with Docker Compose on your machine and uses your own key for Anthropic, OpenAI or an OpenAI-compatible server set with `LLM_API_BASE` (the default sends nothing to an LLM). Preview release; the documentation is in Japanese. Overview in English: https://sounding.storydrift.dev/en/ — install: `curl -sSL https://sounding.storydrift.dev/install.sh | bash`. Security reports: [SECURITY.md](SECURITY.md). Questions and bugs: [GitHub Issues](https://github.com/pathvector-studio/sounding/issues). MIT licensed.
 
 ## 名前について
 
@@ -11,7 +11,7 @@
 - **測深（sounding）**：航海で水深を測り、海図と照らして自船の位置を確かめる作業。押し寄せる一次情報の中で「いま自分はどこにいるのか」を確かめる、というこのツールの役割そのものです。PathVector の「経路」の比喩ともつながります。
 - **sound out（意見を探る）**：IETF では合意の度合いをハミング（hum）で測ります（RFC 7282）。メーリングリストの議論から「どこまで合意が進み、何が未決着か」を読み取ることは、場の温度を測る行為です。
 
-リポジトリ名・サブドメイン（`sounding.pathvector.dev`）・CLI 名・コンテナ名の接頭辞にそのまま使えます。
+リポジトリ名・サブドメイン（`sounding.storydrift.dev`）・CLI 名・コンテナ名の接頭辞にそのまま使えます。
 
 候補比較と選定理由は [docs/DESIGN.md の「付録 A：命名」](docs/DESIGN.md#付録-a命名) を参照してください。
 
@@ -44,7 +44,7 @@
 
 ## 開発状況
 
-**プレビュー版（v0.x）**。MVP の段 4（インストール・公開モード・バックアップ・紹介サイト）まで実装済みで、最新のリリースは v0.2.0 です。0.x のあいだは、壊す変更が MINOR の版で入ることがあります（その場合は [CHANGELOG.md](CHANGELOG.md) の Upgrade notes に手順を書きます）。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。紹介サイトは https://sounding.pathvector.dev です。
+**プレビュー版（v0.x）**。MVP の段 4（インストール・公開モード・バックアップ・紹介サイト）まで実装済みで、最新のリリースは v0.2.0 です。0.x のあいだは、壊す変更が MINOR の版で入ることがあります（その場合は [CHANGELOG.md](CHANGELOG.md) の Upgrade notes に手順を書きます）。IETF メーリングリスト（匿名 IMAP）と RSS/Atom を PostgreSQL に取り込み、IETF の会話（スレッド）ごとに「何が争点か・合意はどこまでか・何が未決着か・前回から何が動いたか」を LLM で要約して版ごとに保存します（新着があった会話だけを前回の状態からの差分で更新）。毎日、興味プロファイルで会話と RSS 記事を選んでダイジェストにまとめ、Web UI・Atom フィード・メール・webhook（Discord / Slack）で届けます。`install.sh` による 1 コマンドのインストール、公開モード（LAN・Tailscale・Cloudflare Tunnel）、バックアップと復元が入っています。紹介サイトは https://sounding.storydrift.dev です。
 
 | ドキュメント | 内容 |
 |---|---|
@@ -58,13 +58,13 @@
 Docker（Compose v2 つき）と git が必要です。Linux と macOS（Docker Desktop・OrbStack）で動かしています（Windows は WSL 2 の中で試してください。未確認です）。
 
 ```bash
-curl -sSL https://sounding.pathvector.dev/install.sh | bash
+curl -sSL https://sounding.storydrift.dev/install.sh | bash
 ```
 
 このアドレスは最新の GitHub Release に添付した `install.sh` に転送されます。実行する前に中身を読みたいときは、落としてから実行します。
 
 ```bash
-curl -sSLo install.sh https://sounding.pathvector.dev/install.sh
+curl -sSLo install.sh https://sounding.storydrift.dev/install.sh
 less install.sh
 bash install.sh
 ```
@@ -122,7 +122,7 @@ LLM が `none` のままだと、会話は件名とリンクに「（まだ要�
 
 ### 更新
 
-`install.sh` をもう一度実行します（`curl -sSL https://sounding.pathvector.dev/install.sh | bash`、または `~/sounding/install.sh`）。最新のリリースタグに checkout を進めてイメージを作り直します。手元の変更があれば何もせず止まり、`.env` と `config/profile.yaml` には触りません。更新の前に `scripts/backup.sh` でバックアップを取ってください（「バックアップと復元」）。DB の migration は前へ進むだけで、戻せません。戻したいときはバックアップから復元します（下の「前の版に戻す」）。リリースごとに `.env` へ足す値があれば、[CHANGELOG.md](CHANGELOG.md) の Upgrade notes に書きます。
+`install.sh` をもう一度実行します（`curl -sSL https://sounding.storydrift.dev/install.sh | bash`、または `~/sounding/install.sh`）。最新のリリースタグに checkout を進めてイメージを作り直します。手元の変更があれば何もせず止まり、`.env` と `config/profile.yaml` には触りません。更新の前に `scripts/backup.sh` でバックアップを取ってください（「バックアップと復元」）。DB の migration は前へ進むだけで、戻せません。戻したいときはバックアップから復元します（下の「前の版に戻す」）。リリースごとに `.env` へ足す値があれば、[CHANGELOG.md](CHANGELOG.md) の Upgrade notes に書きます。
 
 更新のあとに確かめること：`cat VERSION` が新しい版、`docker compose ps` で 3 つとも `healthy`、`docker compose exec sounding-worker python -m sounding status` の `recent job_runs` に `failed` がないこと。worker が `unhealthy` のまま・再起動を繰り返すときは `docker compose logs --tail 50 sounding-worker` で migration のエラーを見ます（[docs/operations.md](docs/operations.md) 5 章）。
 
@@ -153,7 +153,7 @@ cd ~ && rm -rf ~/sounding
 
 ```bash
 SOUNDING_DIR=~/sounding-2 SOUNDING_INSTANCE=sounding-2 SOUNDING_PORT=8081 \
-  bash -c "$(curl -sSL https://sounding.pathvector.dev/install.sh)"
+  bash -c "$(curl -sSL https://sounding.storydrift.dev/install.sh)"
 ```
 
 これは `.env` に `SOUNDING_INSTANCE=sounding-2`、`COMPOSE_PROJECT_NAME=sounding-2`、`SOUNDING_PORT=8081`、`PUBLIC_BASE_URL=http://localhost:8081` を書きます。手で入れるときも同じ 4 つを `.env` に書きます。名前を変えないと、1 つ目と同じ compose プロジェクトになり、`up` が 1 つ目のコンテナを置き換えてしまうので、`install.sh` は止まります。
@@ -341,7 +341,7 @@ scripts/restore.sh --yes   /mnt/nas/sounding/<タイムスタンプ>            
 
 - 方針・確定済みの判断・ルールは [AGENTS.md](AGENTS.md)、秘密の置き場所は [LOCAL_DEV.md](LOCAL_DEV.md)
 - 進め方は [specs/agent-workflow.md](specs/agent-workflow.md)、リリースは [RELEASING.md](RELEASING.md)（タグの前に機械で決められる確認は `scripts/preflight.py` でまとめて実行）、変更履歴は [CHANGELOG.md](CHANGELOG.md)
-- 紹介サイト（`sounding.pathvector.dev`）はこのリポジトリの `site/`
+- 紹介サイト（`sounding.storydrift.dev`）はこのリポジトリの `site/`
 
 ### 「現在地」の評価セット（開発用）
 

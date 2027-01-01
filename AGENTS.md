@@ -37,7 +37,7 @@ Sounding は、追うべき一次情報が多すぎる専門職（まずネッ�
 | 4. インストール・公開モード・バックアップ・紹介サイト | ✅ 完了 | `specs/phase4.md`。install.sh、公開モード（LAN・Tailscale・Cloudflare）、バックアップ、紹介サイト（Workers、`/install.sh` は最新 Release へ転送）。v0.1.0 で最初のリリース（Tailscale の実機確認は残り） |
 
 ### 4.2 確定済みの設計判断（再検討しない）
-- 名前は **Sounding**（2026-11-07）。リポジトリ `pathvector-studio/sounding`、サイト `sounding.pathvector.dev`、コンテナ接頭辞 `sounding-`。
+- 名前は **Sounding**（2026-11-07）。リポジトリ `pathvector-studio/sounding`、サイト `sounding.storydrift.dev`（2027-01-01 に `sounding.pathvector.dev` から移行。旧ドメインは当面残して 301 で転送）、コンテナ接頭辞 `sounding-`。
 - **MVP は狭く**：情報源は RSS と IETF メーリングリスト（利用者が選んだリストのみ）だけ。Datatracker は MVP 直後の最初の拡張（2026-11-07）。
 - **情報源はアダプタで差し替え可能にする**（`SourceAdapter`）。IETF 固有の知識はアダプタとプロンプトの差し込み部分に閉じ込め、「現在地」の生成は情報源に依存させない。
 - 実装言語は Python（biblioflow の backend と同じ型、2026-11-07）。

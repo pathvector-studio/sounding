@@ -1,6 +1,6 @@
 # リリースの手順
 
-リリースは `vX.Y.Z` のタグ。`install.sh` は最新のタグを入れるので、利用者に届くのはタグであり、`main` は明示的に頼んだ人（`SOUNDING_REF=main`）だけのもの。紹介サイト（`site/`、https://sounding.pathvector.dev）は最新のタグについて書き、サイトの `/install.sh` は最新の GitHub Release に添付した `install.sh` を指す。
+リリースは `vX.Y.Z` のタグ。`install.sh` は最新のタグを入れるので、利用者に届くのはタグであり、`main` は明示的に頼んだ人（`SOUNDING_REF=main`）だけのもの。紹介サイト（`site/`、https://sounding.storydrift.dev）は最新のタグについて書き、サイトの `/install.sh` は最新の GitHub Release に添付した `install.sh` を指す。
 
 役割：リリースを準備する人（人でもエージェントのセッションでもよい）がリリース PR を出す。タグの push と GitHub Release の公開はメンテナーが行う。
 
@@ -62,13 +62,13 @@ awk '/^## \[X.Y.Z\]/{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > /tmp/notes.md
 gh release create vX.Y.Z --title "vX.Y.Z" --notes-file /tmp/notes.md --latest install.sh
 ```
 
-`install.sh` を添付することで、`https://sounding.pathvector.dev/install.sh` がそれを配る（サイトは `releases/latest/download/install.sh` に転送する）。0.x も通常のリリースとして公開し（「Pre-release」にしない）、最新のものに Latest が付くようにする。rc は `--prerelease --latest=false`。
+`install.sh` を添付することで、`https://sounding.storydrift.dev/install.sh` がそれを配る（サイトは `releases/latest/download/install.sh` に転送する）。0.x も通常のリリースとして公開し（「Pre-release」にしない）、最新のものに Latest が付くようにする。rc は `--prerelease --latest=false`。
 
 Release を公開したタグは動かさない・消さない。誤りは次の PATCH で直す（Release を作る前で、誰も取っていないタグなら、消して付け直してよい）。
 
 ## 4. 公開のあと
 
-- [ ] `curl -sSLI https://sounding.pathvector.dev/install.sh` が新しいリリースの `install.sh` に転送され、`curl -sSL https://sounding.pathvector.dev/install.sh | SOUNDING_NO_START=1 bash` が `vX.Y.Z` を選ぶ。
+- [ ] `curl -sSLI https://sounding.storydrift.dev/install.sh` が新しいリリースの `install.sh` に転送され、`curl -sSL https://sounding.storydrift.dev/install.sh | SOUNDING_NO_START=1 bash` が `vX.Y.Z` を選ぶ。
 - [ ] GitHub Release へのリンクを付けて告知する。
 
 ## 戻すとき
@@ -81,11 +81,12 @@ Release を公開したタグは動かさない・消さない。誤りは次の
 
 - `install.sh` はサイトに置かない。`site/_redirects` が `/install.sh` を最新の GitHub Release に添付した `install.sh` へ 302 で転送するので、利用者に届くのはリリース済みのインストーラだけで、`main` の未リリースのものは届かない。最初の Release ができるまで `/install.sh` は 404。
 - `site/_headers` がセキュリティヘッダーを付ける。
+- 旧ドメイン `sounding.pathvector.dev` は当面残す。Worker（[`site-worker.js`](site-worker.js)、`run_worker_first`）が Host を見て、旧ドメインへの要求を同じパスとクエリのまま `https://sounding.storydrift.dev` へ 301 で転送する（`/install.sh` も 301 のあと新ドメインで Release へ 302）。旧ドメインをやめるときは `wrangler.toml` の route と `site-worker.js` の `OLD_HOSTS` から外す。
 - 手元での確認：`npx wrangler dev`（http://localhost:8787）。
 
 最初の設定（メンテナーが 1 回だけ行う）：
 
-1. **手元から最初のデプロイ**（コマンドだけでできる。Worker・独自ドメインの DNS レコード・証明書ができる。`pathvector.dev` のゾーンが同じ Cloudflare アカウントにあること）：
+1. **手元から最初のデプロイ**（コマンドだけでできる。Worker・独自ドメインの DNS レコード・証明書ができる。`storydrift.dev` と、旧ドメインの転送のための `pathvector.dev` のゾーンが同じ Cloudflare アカウントにあること）：
    ```bash
    git switch main && git pull
    npx wrangler login     # ブラウザで Cloudflare にログイン（初回だけ。済んでいれば npx wrangler whoami で確認）
@@ -94,14 +95,14 @@ Release を公開したタグは動かさない・消さない。誤りは次の
 2. **Workers Builds の接続**（GitHub との連携。ダッシュボードで行う。これで以後は `main` への push で自動デプロイ）：Workers & Pages → `sounding` の Worker → Settings → Builds → Connect → `pathvector-studio/sounding`。
    - ブランチ `main`、ルートディレクトリ `/`
    - ビルドコマンド：`python3 scripts/check-private-info.py`（検査に落ちればデプロイしない）。デプロイコマンド：`npx wrangler deploy`
-   - ビルドの監視パス：`site/*` と `wrangler.toml` だけを含める（アプリの変更でサイトを作り直さない）
+   - ビルドの監視パス：`site/*`・`site-worker.js`・`wrangler.toml` だけを含める（アプリの変更でサイトを作り直さない）
    - Settings → Build → Branch control の **Enable Preview Builds** は外す（`main` 以外のブランチをビルドしない）。サイトの確認は手元の `npx wrangler dev` で足り、プレビュー用のホスト（`workers.dev` のプレビュー URL かプレビュー用の独自ドメイン）も用意していない
-3. 確かめる：`curl -sSI https://sounding.pathvector.dev/` が 200、`curl -sSI https://sounding.pathvector.dev/install.sh` が Release の URL へ 302。
+3. 確かめる：`curl -sSI https://sounding.storydrift.dev/` が 200、`curl -sSI https://sounding.storydrift.dev/install.sh` が Release の URL へ 302、`curl -sSI https://sounding.pathvector.dev/en/?a=1` が `https://sounding.storydrift.dev/en/?a=1` へ 301。
 
 **`main` 以外のブランチで「Workers Builds: sounding」が数秒で失敗するとき**：プレビュービルド（Enable Preview Builds）が有効になっていると見られる。`main` のビルドは同じ中身で通り（30 秒ほど）、ビルドコマンドは失敗したブランチの浅い clone でも通るので、リポジトリ側の問題ではない。ビルドの記録（失敗の行）はダッシュボード（Worker → Builds）にしかない。直し方：
 
 - 推奨：Settings → Build → Branch control で **Enable Preview Builds** を外す。PR に失敗のチェックが付かなくなる。
-- あわせて **Build watch paths** が上の設定（`site/*` と `wrangler.toml` だけ）になっているか確かめる。アプリだけを変える PR でビルドが走っているなら未設定。
+- あわせて **Build watch paths** が上の設定（`site/*`・`site-worker.js`・`wrangler.toml` だけ）になっているか確かめる。アプリだけを変える PR でビルドが走っているなら未設定。
 - プレビューが欲しくなったら：Preview command を `npx wrangler preview`（Wrangler 4.135.0 以上）にし、プレビュー用のホスト（`workers.dev` のプレビュー URL かプレビュー用の独自ドメイン）を有効にする。ビルドコマンドは本番と同じ `python3 scripts/check-private-info.py`。
 
 `site/`・`wrangler.toml`・`install.sh` を変える PR のマージは本番公開。毎回メンテナーの承認を取る。

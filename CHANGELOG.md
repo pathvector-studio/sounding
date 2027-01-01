@@ -13,6 +13,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 - Maintainers: RELEASING.md explains why "Workers Builds: sounding" fails within seconds on branches other than `main` (preview builds are on, a dashboard setting; the repository builds fine) and which settings to change. Nothing changes for users.
 
 ### Changed
+- The introduction site moves to https://sounding.storydrift.dev (install: `curl -sSL https://sounding.storydrift.dev/install.sh | bash`). The old address https://sounding.pathvector.dev keeps working for now and redirects (301) to the same page on the new one, so existing commands and links still work.
 - Developers: an evaluation run stopped by `--budget-usd` or the provider's rate limit is now handled like an interrupted run. It no longer overwrites the complete record in `eval/runs/`: without `--out` it goes to the temp directory, it is not diffed, it exits 2, and it says it is a partial run and not a baseline. Nothing changes for users.
 - Delivery: a webhook or email that fails in a way the receiver cannot have taken it (`connect_error`, `http_429`, `http_502`–`504`) is tried once more 10 seconds later in the same run instead of waiting a day for the next digest. It still counts as one attempt.
 - Delivery: a webhook whose HTTPS certificate cannot be verified (untrusted CA, expired, or for another host name) now fails with `tls_error` instead of `connect_error`, and is not tried again in the same run (the next digest run still retries it once). See `docs/operations.md` 4.

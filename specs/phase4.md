@@ -8,7 +8,7 @@
 完了の目安（`docs/DESIGN.md` 9 章）：**別のマシンに 1 コマンドで入る**。
 
 ## 要件
-- [x] R1: **install.sh**（リポジトリ直下）。`curl -sSL https://sounding.pathvector.dev/install.sh | bash` で次を行う。
+- [x] R1: **install.sh**（リポジトリ直下）。`curl -sSL https://sounding.storydrift.dev/install.sh | bash` で次を行う。
   - Docker・Compose v2・git があり、Docker のデーモンに届くかを確かめ、足りなければ直し方を出して止まる。
   - 最新のリリースタグ（`vX.Y.Z`、プレリリースは除く。なければ `main`）を clone する。既存の checkout があれば、手元の変更がない場合だけ更新する。
   - `.env` がなければ `.env.example` から作り、`POSTGRES_PASSWORD`・`WEB_DB_PASSWORD`・`SESSION_SECRET`・`IDENTITY_SECRET` を生成値で置き換え、権限を 600 にする。`.env` があれば触らない。
@@ -39,7 +39,7 @@
 - [x] R6: **README の整理**。セットアップを install.sh 起点に書き直し、手動の手順は「手で入れる」に下げる。更新（`install.sh` の再実行）、公開モード、バックアップ、2 つ目のインスタンスの節を足す。
 
 ## スコープ外
-- **Cloudflare Pages の設定そのもの**（プロジェクトの作成、`sounding.pathvector.dev` の DNS、監視パスの設定）。利用者が Cloudflare のダッシュボードで行う。この段では手順を `RELEASING.md` に書くだけ。
+- **Cloudflare Pages の設定そのもの**（プロジェクトの作成、`sounding.storydrift.dev` の DNS、監視パスの設定）。利用者が Cloudflare のダッシュボードで行う。この段では手順を `RELEASING.md` に書くだけ。
 - `site/` と `install.sh` の**本番公開**。マージは毎回利用者の承認（`AGENTS.md` 4.2）。
 - Cloudflare Tunnel・Access を CLI から作るスクリプト（biblioflow の `cloudflare-tunnel.sh` 相当）。手順書だけにする。必要になったら別の PR。
 - `scripts/deploy.sh`（本番用 clone の更新とロールバック）。更新は install.sh の再実行で行う。

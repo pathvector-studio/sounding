@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sounding installer
-#   curl -sSL https://sounding.pathvector.dev/install.sh | bash
+#   curl -sSL https://sounding.storydrift.dev/install.sh | bash
 #
 # Clones the Sounding repo, writes a .env with generated secrets, copies the example profile,
 # then builds and starts the stack with docker compose. Run it again to update (it never touches .env).
