@@ -1,0 +1,39 @@
+# Fails when a published vX.Y.Z release lacks install.sh, or when it differs from install.sh in the
+# tag (RELEASING.md step 3). The site's /install.sh redirects to releases/latest/download/install.sh,
+# so a release without it breaks the installer (404). A failed run notifies whoever published the
+# release. After fixing the asset, re-run this workflow (Actions → Release assets → Run workflow,
+# with the tag).
+name: Release assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to check (e.g. v0.2.0)"
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  check:
+    if: startsWith(inputs.tag || github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.event.release.tag_name }}
+          persist-credentials: false
+      - name: Check install.sh is attached and matches the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          TREE_REF: HEAD
+          ATTEMPTS: "3"
+          WAIT_SECONDS: "20"
+        run: scripts/check-release-assets.sh "$TAG"

@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh scripts/drill-restore-upgrade.sh scripts/smoke-fresh-install.sh
+      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh scripts/drill-restore-upgrade.sh scripts/smoke-fresh-install.sh scripts/check-release-assets.sh
       # The full refusal (live data untouched, worker and web kept running) is in scripts/drill-restore-upgrade.sh
       # restore; this checks only the checksum, which restore.sh compares before it looks for Docker.
       - name: restore.sh refuses a snapshot whose db.dump does not match MANIFEST
