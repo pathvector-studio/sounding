@@ -110,10 +110,11 @@ install env SOUNDING_NO_START=1
 [ -z "$(get_env FETCH_CONTACT)" ] || { echo "FETCH_CONTACT is not empty" >&2; exit 1; }
 [ "$(get_env COMPOSE_PROJECT_NAME)" = "$instance" ] || { echo "COMPOSE_PROJECT_NAME was not set" >&2; exit 1; }
 
-# Before the first start: no feeds (the worker fetches at startup and nothing may leave the machine), the webhook on.
+# Before the first start: no feeds (the worker fetches at startup and nothing may leave the machine) and no webhook.
+# The resident worker may build a digest at a minute boundary before it is stopped below; with the webhook on, that
+# digest's failed delivery (no receiver yet) would be retried by the driver's first digest and the receiver would get 2.
 write_profile "feeds: []"
-set_env DELIVERY_CHANNELS "web,atom,webhook"
-set_env WEBHOOK_URL "http://127.0.0.1:${inner_port}/hook/smoke-${token}"
+set_env DELIVERY_CHANNELS "web,atom"
 
 step "2/6 install.sh again: build and start (waits until healthy)"
 started=1
@@ -127,6 +128,9 @@ echo "GET /healthz -> ${health}"
 
 # The running worker would fetch and send on its own schedule; stop it so the steps below are the only senders.
 (cd "$dir" && docker compose stop sounding-worker >/dev/null)
+# The one-off container below reads .env when it starts, so only it sends to the webhook.
+set_env DELIVERY_CHANNELS "web,atom,webhook"
+set_env WEBHOOK_URL "http://127.0.0.1:${inner_port}/hook/smoke-${token}"
 write_profile "feeds:
   - url: http://127.0.0.1:${inner_port}/feed.xml
     weight: 1.0"
