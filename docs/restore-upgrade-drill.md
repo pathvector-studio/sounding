@@ -19,8 +19,8 @@ scripts/drill-restore-upgrade.sh restore --keep          # 終わっても消さ
 
 1. 一時ディレクトリに `install.sh`（非対話、`LLM_PROVIDER=none`、`FETCH_CONTACT` 空、インスタンス名 `sounding-drill-<時刻>`、空いているポート）。
 2. ビルドの前に名前を確かめる：Compose のプロジェクト名がインスタンス名で、作るアプリのイメージが `<インスタンス名>-app:local` だけであること。共有の `sounding-app:local` を作る版（v0.1.0）には `docker-compose.override.yml` でこのインスタンスのタグを当てる。**同じマシンで動いている Sounding のイメージを上書きしないため**。
-3. 起動して `/healthz`。
-4. 使い捨ての worker コンテナで `scripts/smoke-fresh-install-driver.py`：合成 RSS を取得 → ダイジェストを作る → webhook がちょうど 1 回届く。
+3. 起動して `/healthz`。このときの `.env` は `DELIVERY_CHANNELS=web,atom`（webhook なし）。常駐の worker が止める前の分の境目でダイジェストを作っても、webhook の失敗が残って次の段で再送され、二重に届かないように。
+4. 常駐の worker を止めてから `.env` を `DELIVERY_CHANNELS=web,atom,webhook` にして `WEBHOOK_URL` を受け手に向け、使い捨ての worker コンテナで `scripts/smoke-fresh-install-driver.py`：合成 RSS を取得 → ダイジェストを作る → webhook がちょうど 1 回届く。
 5. プロファイルを「フィードなし・ダイジェストは年 1 回」に替える。以降、常駐の worker が起動しても数える表には何も書かないので、前後を行単位で比べられる。
 
 比べるもの（**指紋**）：`sources` `items` `conversations` `conversation_states` `events` `digests` `deliveries` `llm_calls` の行数と全行の md5、最新のダイジェスト ID、`config/profile.yaml` と `.env` の sha256（値は出さない）。これに加えて、web（読み取り専用ロール）が合成の記事を含むダイジェストを返すこと、`deliver --digest <ID> --channel webhook` が `already_sent`（復元・更新のあとに二重送信しない）であることを確かめる。

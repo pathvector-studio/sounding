@@ -186,9 +186,10 @@ seed() {  # <ref>: install, start, fetch the synthetic feed, build a digest, the
   step "install.sh ${1}, prepare only (instance ${instance}, port ${port})"
   install "$1" SOUNDING_NO_START=1
   guard_names
+  # No webhook yet: the resident worker may build a digest at a minute boundary before it is stopped below; with the
+  # webhook on, that digest's failed delivery (no receiver yet) would be retried by the driver and the receiver get 2.
   write_profile "* * * * *" "feeds: []"
-  set_env DELIVERY_CHANNELS "web,atom,webhook"
-  set_env WEBHOOK_URL "http://127.0.0.1:${inner_port}/hook/drill-${token}"
+  set_env DELIVERY_CHANNELS "web,atom"
 
   step "install.sh ${1} again: build and start"
   started=1
@@ -198,6 +199,9 @@ seed() {  # <ref>: install, start, fetch the synthetic feed, build a digest, the
 
   step "seed: synthetic feed -> digest -> webhook once (one-off worker container)"
   compose stop sounding-worker >/dev/null
+  # The one-off container below reads .env when it starts, so only it sends to the webhook.
+  set_env DELIVERY_CHANNELS "web,atom,webhook"
+  set_env WEBHOOK_URL "http://127.0.0.1:${inner_port}/hook/drill-${token}"
   write_profile "* * * * *" "feeds:
   - url: http://127.0.0.1:${inner_port}/feed.xml
     weight: 1.0"
