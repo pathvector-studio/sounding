@@ -93,6 +93,67 @@ def test_latest_fire_time_in_tz_and_inclusive():
         latest_fire_time("not a cron", "UTC", NOW)
 
 
+def test_latest_fire_time_across_dst():
+    ny = "America/New_York"
+    # spring forward (2026-03-08): 07:00 local is 12:00Z before and 11:00Z after, so that period is 23 h
+    assert latest_fire_time("0 7 * * *", ny, datetime(2026, 3, 8, 11, 30, tzinfo=UTC)) == datetime(2026, 3, 8, 11, tzinfo=UTC)
+    assert latest_fire_time("0 7 * * *", ny, datetime(2026, 3, 8, 10, 59, tzinfo=UTC)) == datetime(2026, 3, 7, 12, tzinfo=UTC)
+    # fall back (2026-11-01): 01:30 happens at 05:30Z (EDT) and again at 06:30Z (EST). Between the two the latest
+    # fire time is the first one, never the second (which is still in the future).
+    # (compare in UTC: an ambiguous local time never compares equal to another zone's datetime, PEP 495)
+    first, second = datetime(2026, 11, 1, 5, 30, tzinfo=UTC), datetime(2026, 11, 1, 6, 30, tzinfo=UTC)
+    assert latest_fire_time("30 1 * * *", ny, first).astimezone(UTC) == first
+    assert latest_fire_time("30 1 * * *", ny, first + timedelta(minutes=59)).astimezone(UTC) == first
+    assert latest_fire_time("30 1 * * *", ny, second).astimezone(UTC) == second
+
+
+@pytest.mark.parametrize(("cron", "tz", "t0"), [
+    ("30 1 * * *", "America/New_York", datetime(2026, 10, 30, tzinfo=UTC)),  # repeated hour
+    ("30 2 * * *", "America/New_York", datetime(2026, 3, 6, tzinfo=UTC)),  # 02:30 does not exist that day
+    ("30 2 * * *", "Europe/Berlin", datetime(2026, 10, 23, tzinfo=UTC)),
+    ("0 0 * * *", "Europe/London", datetime(2026, 3, 27, tzinfo=UTC)),  # midnight across spring forward
+    ("0 2 * * *", "Australia/Lord_Howe", datetime(2026, 4, 3, tzinfo=UTC)),  # 30-minute DST shift
+    ("0 7 * * *", "Asia/Tokyo", datetime(2026, 12, 30, tzinfo=UTC)),  # year boundary
+])
+def test_latest_fire_time_never_future_and_never_goes_back(cron, tz, t0):
+    """Sweeping ``now`` across a DST change: the end is never after ``now`` and never moves backwards, so chained
+    periods [prev end, end) neither overlap nor leave a gap."""
+    prev = None
+    now = t0
+    while now < t0 + timedelta(days=4):
+        end = latest_fire_time(cron, tz, now).astimezone(UTC)
+        assert end <= now
+        assert prev is None or end >= prev
+        assert now - end <= timedelta(hours=26)
+        prev, now = end, now + timedelta(minutes=10)
+
+
+def test_item_at_period_boundary_is_in_exactly_one_digest(session, sf):
+    """Periods are half-open [start, end): a message, event and RSS item at exactly ``end`` go to the next digest,
+    one just before it to this one."""
+    wg = mksrc(session, "ietf_mail", "sidrops")
+    feed = mksrc(session, "rss", "https://blog.example.com/feed")
+    before = msg(session, wg, "[sidrops] just before the boundary")
+    at = msg(session, wg, "[sidrops] exactly at the boundary")
+    p_before = post(session, feed, "RPKI before")
+    p_at = post(session, feed, "RPKI at")
+    before.published_at, at.published_at = END - timedelta(microseconds=1), END
+    p_before.fetched_at, p_at.fetched_at = END - timedelta(microseconds=1), END
+    session.commit()
+    add_event(session, wg, before, "ietf.last_call", "draft-ietf-sidrops-before-00")
+    add_event(session, wg, at, "ietf.last_call", "draft-ietf-sidrops-at-00")
+    p = prof(keywords={"include": ["rpki"]})
+    d1 = build(sf, profile=p).body
+    d2 = build(sf, profile=p, now=NOW + timedelta(days=1)).body
+
+    def seen(body):
+        return ([c["subject"] for c in body["conversations"]], [e["ref"] for e in body["events"]],
+                [i["title"] for i in body["items"]])
+
+    assert seen(d1) == (["[sidrops] just before the boundary"], ["draft-ietf-sidrops-before-00"], ["RPKI before"])
+    assert seen(d2) == (["[sidrops] exactly at the boundary"], ["draft-ietf-sidrops-at-00"], ["RPKI at"])
+
+
 def test_first_digest_covers_24h_and_next_starts_at_previous_end(session, sf):
     r1 = build(sf)
     assert r1.period_end == END and r1.period_start == END - timedelta(hours=24) and not r1.rebuilt

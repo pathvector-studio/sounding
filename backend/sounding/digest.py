@@ -96,10 +96,13 @@ def latest_fire_time(schedule: str, tz: str, now: datetime) -> datetime:
     when it never fires in that window."""
     zone = ZoneInfo(tz)
     trigger = CronTrigger.from_crontab(schedule, timezone=zone)
+    # Compare in UTC: two aware datetimes in the same ZoneInfo compare by wall time and ignore ``fold``, so in the
+    # repeated hour of a DST fall-back the second 01:30 would count as <= the first and end the period in the future.
+    now_utc = now.astimezone(UTC)
     now = now.astimezone(zone)
     prev: datetime | None = None
     cur = trigger.get_next_fire_time(None, now - FIRE_LOOKBACK)
-    while cur is not None and cur <= now:
+    while cur is not None and cur.astimezone(UTC) <= now_utc:
         prev = cur
         cur = trigger.get_next_fire_time(cur, cur)
     if prev is None:
