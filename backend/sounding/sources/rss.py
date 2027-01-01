@@ -49,6 +49,18 @@ def _check_url(url: str) -> None:
         raise SourceError("unsupported_url")
 
 
+def _looks_like_html(resp: httpx.Response, body: bytes) -> bool:
+    """An HTML page (login, error or moved-to page, bot challenge) rather than a broken feed.
+
+    Only asked after parsing found no feed, so a feed mislabelled as text/html is not affected.
+    """
+    ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+    if ctype in ("text/html", "application/xhtml+xml"):
+        return True
+    head = body[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    return head.startswith((b"<!doctype html", b"<html"))
+
+
 def _to_datetime(value: struct_time | None) -> datetime | None:
     if not value:
         return None
@@ -164,7 +176,7 @@ class RssAdapter:
         parsed = feedparser.parse(io.BytesIO(body))
         entries = list(parsed.entries)
         if not entries and (parsed.bozo or not parsed.get("version")):
-            raise SourceError("parse_error")
+            raise SourceError("not_a_feed" if _looks_like_html(resp, body) else "parse_error")
         items = [parse_entry(e, fetched_at) for e in entries]
         notes = ("parse_warning",) if parsed.bozo else ()
         new_cursor = {"etag": resp.headers.get("etag"), "last_modified": resp.headers.get("last-modified")}

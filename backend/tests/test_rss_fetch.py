@@ -273,11 +273,72 @@ def test_timeout_and_connection_errors(session):
 
 
 def test_broken_xml_is_parse_error(session):
-    for body in (b"<rss version='2.0'><chan", b"<html><body>Not a feed</body></html>", b""):
+    for body in (b"<rss version='2.0'><chan", b"<?xml version='1.0'?><note>not a feed format</note>", b""):
         e = Env(session, {FEED: ok(body)})
         out = e.one()
         assert out.status == "failed" and out.error == "parse_error", body
         assert e.items() == []
+
+
+HTML_PAGE = b"<!DOCTYPE html>\n<html><head><title>Sign in</title></head><body>secret server text</body></html>"
+
+
+@pytest.mark.parametrize("response", [
+    ok(HTML_PAGE, **{"content-type": "text/html; charset=utf-8"}),
+    ok(HTML_PAGE),  # HTML served with an XML content type
+    ok(b"\xef\xbb\xbf  <html><body>Just a moment...</body></html>"),  # BOM and leading space
+    ok(b"<p>maintenance</p>", **{"content-type": "text/html"}),  # HTML fragment, told only by the header
+])
+def test_html_page_is_not_a_feed(session, response):
+    e = Env(session, {FEED: response})
+    out = e.one()
+    assert out.status == "failed" and out.error == "not_a_feed"
+    src = e.source()
+    assert src.last_status == "failed" and src.last_error == "not_a_feed" and src.consecutive_failures == 1
+    assert "secret" not in src.last_error and e.items() == []
+
+
+def test_redirect_to_html_page_is_not_a_feed(session):
+    # A feed URL that now redirects to a homepage or a login page.
+    e = Env(session, {
+        FEED: httpx.Response(301, headers={"location": "https://example.com/login"}),
+        "https://example.com/login": ok(HTML_PAGE, **{"content-type": "text/html"}),
+    })
+    out = e.one()
+    assert out.status == "failed" and out.error == "not_a_feed" and len(e.feeds.requests) == 2
+
+
+def test_redirect_loop_and_missing_location(session):
+    e = Env(session, {
+        FEED: httpx.Response(302, headers={"location": "https://example.com/b"}),
+        "https://example.com/b": httpx.Response(302, headers={"location": FEED}),
+    })
+    assert e.one().error == "too_many_redirects"
+    e.feeds.routes = {FEED: httpx.Response(302)}
+    assert e.one().error == "http_302"
+    assert e.source().consecutive_failures == 2
+
+
+def test_feed_served_as_text_html_still_parses(session):
+    e = Env(session, {FEED: ok(RSS2, **{"content-type": "text/html"})})
+    out = e.one()
+    assert out.status == "ok" and out.counts["new"] == 2
+
+
+def test_not_a_feed_does_not_count_as_fetched(session):
+    """A source that only returned an HTML page has no ok fetch run, so the digest does not read it as no news."""
+    e = Env(session, {FEED: ok(HTML_PAGE, **{"content-type": "text/html"})})
+    e.one()
+    runs = session.scalars(select(JobRun).where(JobRun.job == "fetch")).all()
+    assert [(r.status, r.error) for r in runs] == [("failed", "not_a_feed")]
+    from sounding.cli import format_sources
+
+    session.expire_all()
+    assert "status=failed consecutive_failures=1 error=not_a_feed" in format_sources(session)
+    e.feeds.routes = {FEED: ok(RSS2)}
+    e.one()
+    session.expire_all()
+    assert "error=" not in format_sources(session)
 
 
 def test_bozo_with_entries_proceeds(session):

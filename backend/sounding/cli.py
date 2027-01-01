@@ -200,9 +200,10 @@ def format_sources(session: Session) -> str:
     lines = []
     for s in sources:
         fetched = s.last_fetched_at.isoformat() if s.last_fetched_at else "never"
+        error = f" error={s.last_error}" if s.last_error else ""
         lines.append(
             f"{s.kind} {s.key} enabled={'yes' if s.enabled else 'no'} last_fetched={fetched} "
-            f"status={s.last_status or '-'} consecutive_failures={s.consecutive_failures or 0}"
+            f"status={s.last_status or '-'} consecutive_failures={s.consecutive_failures or 0}{error}"
         )
     return "\n".join(lines)
 
