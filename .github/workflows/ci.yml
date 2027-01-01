@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh scripts/drill-restore-upgrade.sh
+      - run: shellcheck install.sh scripts/backup.sh scripts/restore.sh scripts/drill-restore-upgrade.sh scripts/smoke-fresh-install.sh
       # The full refusal (live data untouched, worker and web kept running) is in scripts/drill-restore-upgrade.sh
       # restore; this checks only the checksum, which restore.sh compares before it looks for Docker.
       - name: restore.sh refuses a snapshot whose db.dump does not match MANIFEST
@@ -131,5 +131,17 @@ jobs:
           before="$(sha256sum < "$env_file")"
           SOUNDING_REPO="file://$PWD" SOUNDING_REF=ci-install bash install.sh
           test "$(sha256sum < "$env_file")" = "$before"
+
+  # A new user's first success: install.sh on a clean machine -> healthy -> fetch a synthetic local feed -> build a
+  # digest -> the web API serves it -> the webhook lands exactly once. LLM_PROVIDER=none, no IETF, feed and webhook on
+  # 127.0.0.1 inside a one-off container (docs/fresh-install-smoke.md).
+  fresh-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # install.sh clones a named ref; a pull request checkout is a detached merge commit.
+      - run: git switch -c ci-fresh-install
+      - run: scripts/smoke-fresh-install.sh --ref ci-fresh-install
 
   # The frontend job is added with its code (docs/DESIGN.md §9).
