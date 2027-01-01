@@ -6,6 +6,7 @@ Issues and pull requests are welcome, in Japanese or English. Please open an iss
 
 - 質問・不具合：[GitHub Issues](https://github.com/pathvector-studio/sounding/issues)。`.env` の中身・キー・webhook の URL・アドレスは貼らない
 - 脆弱性：Issue にせず [SECURITY.md](SECURITY.md) へ
+- 参加する人は [行動規範（CODE_OF_CONDUCT.md）](CODE_OF_CONDUCT.md) に従ってください。問題の報告も非公開の窓口へ / Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md); report problems privately as described there
 
 ## 手元の準備
 
