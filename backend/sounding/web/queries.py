@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from sounding.config import Settings
-from sounding.deliver import gave_up
+from sounding.deliver import NEWEST_DELIVERY_FIRST, failed_deliveries, gave_up
 from sounding.models import Conversation, ConversationState, Delivery, Digest, Event, Item, JobRun, Selection, Source
 from sounding.safe import clean_body, clean_url, mask_deep as _mask  # noqa: F401 - re-exported for the web package
 from sounding.text import mask_addresses
@@ -23,7 +23,6 @@ from sounding.text import mask_addresses
 PAGE_SIZE = 30
 RECENT_SELECTION_DIGESTS = 10
 KNOWN_JOBS = ("fetch", "retention", "summarize", "digest")
-FAILED_DELIVERIES_SHOWN = 20
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -170,13 +169,11 @@ def status_info(session: Session, settings: Settings, atom_url: str) -> dict[str
     budget = settings.llm_daily_budget_usd
     calls = calls_today(session, settings.tz)
     last = session.scalar(select(Digest).where(_built()).order_by(Digest.period_end.desc(), Digest.id.desc()).limit(1))
-    newest_first = (Delivery.last_attempt_at.desc().nulls_last(), Delivery.id.desc())
     deliveries = []
     for channel in session.scalars(select(Delivery.channel).distinct().order_by(Delivery.channel)):
-        d = session.scalar(select(Delivery).where(Delivery.channel == channel).order_by(*newest_first).limit(1))
+        d = session.scalar(select(Delivery).where(Delivery.channel == channel).order_by(*NEWEST_DELIVERY_FIRST).limit(1))
         deliveries.append(_delivery_row(d))
-    # Every delivery still failed (not resent since), so one hidden behind a later success is not lost from view.
-    failed = session.scalars(select(Delivery).where(Delivery.status == "failed").order_by(*newest_first).limit(FAILED_DELIVERIES_SHOWN)).all()
+    failed = failed_deliveries(session)
     return {
         "jobs": jobs,
         "deliveries": deliveries,

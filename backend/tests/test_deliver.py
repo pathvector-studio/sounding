@@ -941,6 +941,38 @@ def test_cli_status_shows_delivery_state_without_secrets(session, sf):
     assert "delivery email: (never)" in format_status(session, s)
 
 
+def test_cli_status_lists_a_failure_hidden_behind_a_later_success(session, sf):
+    """The per-channel line shows only the newest delivery; the failed list keeps an older failure in view."""
+    s = cfg(delivery_channels="email,webhook")
+    assert "failed deliveries: (none)" in format_status(session, s)
+    old, newer = mkdigest(session, days_ago=1), mkdigest(session)
+    session.add_all([
+        Delivery(digest_id=old.id, channel="webhook", status="failed", attempts=2, last_attempt_at=NOW - timedelta(days=1), error="http_500"),
+        Delivery(digest_id=old.id, channel="email", status="sent", attempts=1, last_attempt_at=NOW - timedelta(days=1)),
+        Delivery(digest_id=newer.id, channel="webhook", status="sent", attempts=1, last_attempt_at=NOW),
+        Delivery(digest_id=newer.id, channel="email", status="failed", attempts=1, last_attempt_at=NOW, error="smtp_timeout"),
+    ])
+    session.commit()
+    lines = format_status(session, s).splitlines()
+    assert any(line.startswith(f"delivery webhook: sent digest={newer.id} ") for line in lines)  # the old failure is not here
+    start = lines.index("failed deliveries (newest first, up to 20):")
+    listed = lines[start + 1:]
+    assert len(listed) == 2  # sent rows are not listed; newest first
+    assert listed[0].startswith(f"  email digest={newer.id} attempts=1 ") and listed[0].endswith("error=smtp_timeout")
+    assert listed[1].startswith(f"  webhook digest={old.id} attempts=2 ") and listed[1].endswith(
+        f"error=http_500 (no more automatic retries; resend: deliver --digest {old.id} --channel webhook)"
+    )
+    out = "\n".join(lines)
+    for secret in SECRETS:
+        assert secret not in out
+
+    # Once resent, the row leaves the list (same row, status becomes sent)
+    session.query(Delivery).filter_by(digest_id=old.id, channel="webhook").update({"status": "sent", "error": None, "attempts": 3})
+    session.commit()
+    listed = format_status(session, s).split("failed deliveries (newest first, up to 20):\n", 1)[1].splitlines()
+    assert len(listed) == 1 and listed[0].startswith("  email ")
+
+
 # --- secrets -----------------------------------------------------------------------------------------
 
 def all_text_in_db(session) -> str:
