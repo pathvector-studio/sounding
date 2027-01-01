@@ -79,7 +79,8 @@ ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新�
 - `http_4xx`：URL が無効（webhook を消した、トークンが違う）。`http_3xx` はリダイレクト（追わない）。
 - `http_5xx`：受け手の障害。次の実行で 1 回だけ自動で再送する（`502`〜`504` と `http_429`、`connect_error` は、その前に同じ実行の中でも 1 回送り直している）。
 - `in_progress`（手動の `deliver` の結果）：別のプロセスがいまそのチャネルを送っている。何も送っていない。終わってから `status` を見る。
-- `smtp_auth_failed` / `starttls_unavailable` など：SMTP の設定（README「配信」）。
+- `smtp_auth_failed`：SMTP サーバーが `SMTP_USER` / `SMTP_PASSWORD` を受け付けなかった（パスワードの誤り・失効、アプリ パスワードが要るサービスで通常のパスワードを入れた、など）。何も送っていない。設定の誤りなので、`connect_error` と違って同じ実行の中では送り直さない（次の実行で 1 回だけ再送し、それも失敗すると自動ではもう送らない）。毎日のダイジェストもそれぞれ 1 回ずつ失敗し続けるので、`.env` を直して `docker compose up -d` のあと、下のコマンドで手で送る。
+- `starttls_unavailable` / `smtp_auth_unsupported` / `smtp_refused` など：SMTP の設定（README「配信」）。
 
 直したら手で送り直す（試行回数の上限は無視される。送れたチャネルは `--force` なしでは送らない）。
 
