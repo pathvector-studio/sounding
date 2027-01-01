@@ -36,7 +36,7 @@ ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新�
 
 `status` で見るところ：
 - `recent job_runs` に `failed` がないか。`fetch` が定期的に（`FETCH_INTERVAL_MINUTES` ごと）並んでいるか。
-- `last digest` の期間の終わりが、`profile.digest.schedule` どおり最近か。
+- `digest schedule: up to date` か。`OVERDUE` なら、予定どおりならもうあるはずのダイジェスト（`profile.digest.schedule` の直近の時刻から 1 時間過ぎても無い）が作られていない。worker（スケジューラ）が止まっていないか `docker compose ps` とログを見て、必要なら `digest --once` で作る。`last digest` の `built=... (... ago)` は最後に作った時刻とその経過時間。
 - `delivery email` / `delivery webhook` が `sent`。`failed ... error=<トークン>` なら 4 章。
 - `llm today` の費用が予算（`LLM_DAILY_BUDGET_USD`）に張り付いていないか。
 
