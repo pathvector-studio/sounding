@@ -17,6 +17,9 @@ scheduled time therefore rebuilds the previous digest.
      "events": [{"kind", "label", "ref", "title", "occurred_at", "url", "list"}],
      "items": [{"id", "title", "url", "feed", "summary" | null}],
      "counts": {...}}
+
+``counts.quality_problems`` is the number of problems ``sounding.digestcheck.check_digest`` found (missing
+source link, empty summary, duplicate entry); each one is logged at WARNING. ``show-digest --check`` lists them.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from sounding.classify import EVENT_KINDS
 from sounding.config import Settings
+from sounding.digestcheck import check_digest
 from sounding.llm import LLMClient
 from sounding.models import (
     Conversation, ConversationState, Digest, Event, Item, ItemSummary, JobRun, Selection, Source,
@@ -276,6 +280,10 @@ def build_digest(
                 "quiet": not (convs or events or items), "health": health, "conversations": convs,
                 "events": events[:MAX_EVENTS], "items": items, "counts": counts,
             }
+            problems = check_digest(body)
+            counts["quality_problems"] = len(problems)
+            for p in problems:
+                log.warning("digest %d quality: %s: %s: %s", digest_id, p["kind"], p["where"], p["detail"])
             s.execute(Digest.__table__.update().where(Digest.id == digest_id).values(body_json=body))
             s.commit()
     except BaseException:

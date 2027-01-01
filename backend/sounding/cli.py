@@ -312,6 +312,13 @@ def cmd_show_digest(args: argparse.Namespace) -> int:
         print(f"digest {d.id} language={d.language} created_at={d.created_at.isoformat(timespec='seconds')}")
         print()
         print(render_digest_text(d.body_json, d.language))
+        if args.check:
+            from sounding.digestcheck import check_digest, format_problems
+
+            problems = check_digest(d.body_json)
+            print()
+            print(format_problems(problems))
+            return 1 if problems else 0
     return 0
 
 
@@ -367,6 +374,8 @@ def build_parser() -> argparse.ArgumentParser:
     deliver.set_defaults(func=cmd_deliver)
     show_digest = sub.add_parser("show-digest", help="print a stored digest (default: the latest)")
     show_digest.add_argument("digest_id", nargs="?", type=int, metavar="ID")
+    show_digest.add_argument("--check", action="store_true",
+                             help="also check its quality (missing source links, empty summaries, duplicates); exit 1 if any")
     show_digest.set_defaults(func=cmd_show_digest)
     hp = sub.add_parser("hash-password", help="print the WEB_PASSWORD_HASH value for a password (asks twice)")
     hp.add_argument("--stdin", action="store_true", help="read the password as one line from stdin (for scripts)")
