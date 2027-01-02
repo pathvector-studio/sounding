@@ -93,7 +93,7 @@ class SourceAdapter(Protocol):
 - `feedparser` で解析する。取得は `httpx`（`User-Agent: Sounding/<VERSION> (+https://github.com/pathvector-studio/sounding; <FETCH_CONTACT>)`、`FETCH_CONTACT` 未設定なら連絡先なし）。
 - カーソル：`{"etag", "last_modified"}` で条件付き GET（304 なら何もしない）。新着の判定は DB の一意制約（`source_id, external_id`）に任せる。
 - 本文はフィードの `content` か `summary` を HTML からテキスト化したもの（記事ページは取りに行かない。段 0 の方針どおり要約の材料はフィードの中身だけ）。
-- リダイレクトは 5 回まで、応答は 5 MiB まで（gzip などは展開後の大きさ）、`http`/`https` 以外の URL は拒否。1 回の取得全体（リダイレクトと本文の読み込み）は `EXTERNAL_TIMEOUT_SECONDS` の 4 倍までで、超えたら `timeout`。
+- リダイレクトは 5 回まで、応答は 5 MiB まで、`http`/`https` 以外の URL は拒否。
 - robots.txt：フィード URL は利用者が明示したものなので確認しない（記事本文を巡回しないため）。README に書く。
 
 ### 会話への割り当て（`conversations.py`）
