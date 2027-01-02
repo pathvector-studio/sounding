@@ -13,7 +13,7 @@
 | `GET /readyz` | web の読み取り専用ロールで DB を読める。読めなければ `503 not ready`（詳細は返さない） | ジョブ・配信の成否 |
 | worker・web のログ | 失敗の行が `WARNING` / `ERROR` で出る（下の 3 章） | 古いログは消える（コンテナごとに 10 MB × 5 ファイル） |
 | `python -m sounding --version` | 動いているイメージの版（`VERSION`）。web・worker のどちらでも `docker compose exec <サービス> python -m sounding --version` | DB・ジョブの状態 |
-| `python -m sounding status` | 先頭の `version` 行に動いている版、直近 10 件のジョブ（`job_runs`）、情報源ごとの件数、当日の LLM 費用、最後の要約・ダイジェスト、チャネルごとの最後の配信と短いエラー | DB が落ちているあいだのこと（記録できないので、ログにだけ出る） |
+| `python -m sounding status` | 先頭の `version` 行に動いている版、直近 10 件のジョブ（`job_runs`）、情報源ごとの件数、当日の LLM 費用、最後の要約・ダイジェスト、チャネルごとの最後の配信と短いエラー、最後のバックアップの時刻と経過時間（古すぎれば `STALE`） | DB が落ちているあいだのこと（記録できないので、ログにだけ出る） |
 | 状態ページ `/status`・`/api/status`（ログインが要る） | ジョブごとの最後の成功・最後の失敗とエラー、情報源、配信、LLM 費用 | 同上 |
 | ダイジェストの「健康状態」（Health） | その期間に失敗したジョブ（`job_failed`）、予算で止めた要約（`budget_skipped`）、LLM が無効（`llm_disabled`）。**ダイジェストが届けば、失敗も一緒に届く** | ダイジェストそのものの配信の失敗。配信チャネルが 1 つだけでそれが失敗すると、「届かない」ことだけが手がかりになる |
 
@@ -32,13 +32,16 @@ docker compose logs --since 24h sounding-worker sounding-web 2>&1 | grep -E "WAR
 ls -1d /mnt/nas/sounding/2*Z | tail -n 1                               # 最新のスナップショット（BACKUP_DIR に置き換える）
 ```
 
-最新のスナップショットの名前は取った時刻（UTC）。定期バックアップ（README「定期バックアップ」）が止まっても何も知らせないので、ここで日付が昨日か今日であることを見る。古ければ cron のログ（README の例では `/mnt/nas/sounding.log`）の末尾に `✗` の行があるか、`BACKUP_DIR` のディスクがつながっているかを見る。
+定期バックアップ（README「定期バックアップ」）が止まっても何も知らせないので、`status` の `last backup` 行で最後のバックアップの時刻と経過時間を見る。`backup.sh` は取り終えるたびに `job_runs` に 1 行（`job=backup`、スナップショットの名前だけ。パスは入れない）を書き、`status` はその最新の行を読む（状態ページ `/status` の `backup` の「最後の成功」も同じ行）。36 時間より古いと `last backup: STALE - ...` になる（毎日のバックアップが 1 回抜けた）。`(none recorded)` は、この版の `backup.sh` でまだ 1 度も取っていない。STALE なら cron のログ（README の例では `/mnt/nas/sounding.log`）の末尾に `✗` の行があるか、`BACKUP_DIR` のディスクがつながっているかを見る。
+
+`status` に見えるのは DB に記録された事実だけで、`BACKUP_DIR` の中身は見ていない（スナップショットはホストにあり、コンテナからは見えない）。そのため上の `ls` で最新のスナップショット（名前は取った時刻、UTC）が実際にあることも見る。`restore.sh --yes` のあとは、DB がスナップショットの時点に戻るので `last backup` もその時点より前のものになる（STALE と出たら新しく 1 回取る）。
 
 `status` で見るところ：
 - `recent job_runs` に `failed` がないか。`fetch` が定期的に（`FETCH_INTERVAL_MINUTES` ごと）並んでいるか。
 - `digest schedule: up to date` か。`OVERDUE` なら、予定どおりならもうあるはずのダイジェスト（`profile.digest.schedule` の直近の時刻から 1 時間過ぎても無い）が作られていない。worker（スケジューラ）が止まっていないか `docker compose ps` とログを見て、必要なら `digest --once` で作る。`last digest` の `built=... (... ago)` は最後に作った時刻とその経過時間。
 - `delivery email` / `delivery webhook` が `sent`。`failed ... error=<トークン>` なら 4 章。
 - `llm today` の費用が予算（`LLM_DAILY_BUDGET_USD`）に張り付いていないか。
+- `last backup` が `STALE` でないか（上の段落）。
 
 ログの `WARNING` / `ERROR` のうち、設定どおりなら毎回出るもの（異常ではない）：
 - `FETCH_CONTACT is not set: IETF lists will be skipped` / `IDENTITY_SECRET is not set: ...`（IETF を使わない設定）

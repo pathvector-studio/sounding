@@ -96,3 +96,42 @@ def test_status_shows_llm_spend_and_budget(session):
     session.commit()
     out = format_status(session)
     assert "llm today (" in out and "$0.1235 spent" in out and "budget $1.00" in out and "ok=1 failed=0 reused=1" in out
+
+
+def test_status_shows_backup_age_and_stale(session):
+    from datetime import timedelta
+
+    from sounding.cli import format_last_backup
+
+    now = datetime(2027, 1, 2, 12, 0, tzinfo=UTC)
+    assert format_last_backup(session, now) == "last backup: (none recorded) - take one on the host: scripts/backup.sh"
+    assert "last backup: (none recorded)" in format_status(session)
+    taken = now - timedelta(hours=9)
+    session.add(JobRun(job="backup", started_at=taken, finished_at=taken, status="ok", counts={"snapshot": "20270102T030000Z"}))
+    session.add(JobRun(job="backup", started_at=now - timedelta(hours=1), status="failed"))  # only ok rows count
+    session.flush()
+    assert format_last_backup(session, now) == "last backup: 2027-01-02T03:00+00:00 (9h00m ago) snapshot=20270102T030000Z"
+    assert format_last_backup(session, taken + timedelta(hours=36)).startswith("last backup: 2027-01-02T03:00+00:00 (36h00m ago)")
+    out = format_last_backup(session, taken + timedelta(days=3, hours=2))
+    assert out.startswith("last backup: STALE - 2027-01-02T03:00+00:00 (3d2h ago) snapshot=20270102T030000Z, older than 36h00m.")
+    assert "cron" in out and "BACKUP_DIR" in out
+
+
+def test_backup_script_records_a_row_status_reads(session):
+    """The insert scripts/backup.sh pipes to psql, built by the script's own printf, is a row format_last_backup reads."""
+    import subprocess
+
+    from sounding.cli import format_last_backup
+
+    script = (Path(__file__).resolve().parents[2] / "scripts/backup.sh").read_text(encoding="utf-8")
+    start = script.index('printf "insert into job_runs')
+    end = script.index("|", script.index('"$started" "$stamp"'))
+    build = script[start:end].replace("\\\n", " ")
+    sql = subprocess.run(
+        ["bash", "-c", "started=2027-01-02T03:00:05Z stamp=20270102T030005Z; " + build],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    session.connection().exec_driver_sql(sql)
+    session.flush()
+    now = datetime(2027, 1, 2, 4, 0, tzinfo=UTC)
+    assert format_last_backup(session, now) == "last backup: 2027-01-02T03:00+00:00 (59m ago) snapshot=20270102T030005Z"
