@@ -13,6 +13,8 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import socket
+import ssl
 from collections.abc import Callable
 from datetime import UTC, datetime
 from time import struct_time
@@ -48,6 +50,28 @@ def _check_url(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         raise SourceError("unsupported_url")
+
+
+def _network_error_code(exc: BaseException) -> str:
+    """A fixed token for why the connection failed, from the OS/ssl error httpx wraps.
+
+    httpx chains the original error as ``__cause__``/``__context__``; only its type is looked at
+    (never its message, which can carry the host name or server text).
+    """
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            return "tls_certificate_error"
+        if isinstance(cur, ssl.SSLError):
+            return "tls_error"
+        if isinstance(cur, socket.gaierror):
+            return "dns_error"
+        if isinstance(cur, ConnectionRefusedError):
+            return "connection_refused"
+        cur = cur.__cause__ or cur.__context__
+    return "connection_error"
 
 
 def _looks_like_html(resp: httpx.Response, body: bytes) -> bool:
@@ -163,8 +187,8 @@ class RssAdapter:
                 raise SourceError("timeout") from None
             except httpx.InvalidURL:
                 raise SourceError("unsupported_url") from None
-            except httpx.HTTPError:
-                raise SourceError("connection_error") from None
+            except httpx.HTTPError as exc:
+                raise SourceError(_network_error_code(exc)) from None
         raise SourceError("too_many_redirects")  # unreachable; keeps the type checker calm
 
     def fetch(self, source: Source, cursor: dict[str, Any] | None) -> FetchResult:
