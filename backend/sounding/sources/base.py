@@ -17,9 +17,11 @@ from sounding.models import Source
 class SourceError(Exception):
     """A fetch failed. ``code`` is a short fixed token; the message never carries server output."""
 
-    def __init__(self, code: str, message: str | None = None):
+    def __init__(self, code: str, message: str | None = None, *, retry_after: float | None = None):
         super().__init__(message or code)
         self.code = code
+        # Seconds the server asked us to wait (``Retry-After`` on a 429/503), if it said so.
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)

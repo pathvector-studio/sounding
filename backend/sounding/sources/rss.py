@@ -23,6 +23,7 @@ import feedparser
 import httpx
 
 from sounding.config import Settings
+from sounding.deliver import parse_retry_after
 from sounding.identity import display_name_for
 from sounding.models import Source
 from sounding.sources.base import FetchResult, Item, SourceError
@@ -142,7 +143,11 @@ class RssAdapter:
                     if resp.status_code == 304:
                         return resp, b""
                     if not 200 <= resp.status_code < 300:
-                        raise SourceError(f"http_{resp.status_code}")
+                        wait = (
+                            parse_retry_after(resp.headers.get("retry-after"), self._clock())
+                            if resp.status_code in (429, 503) else None
+                        )
+                        raise SourceError(f"http_{resp.status_code}", retry_after=wait)
                     declared = resp.headers.get("content-length", "")
                     if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
                         raise SourceError("response_too_large")
