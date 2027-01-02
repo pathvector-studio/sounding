@@ -760,6 +760,52 @@ def test_rebuild_does_not_reset_deliveries(session, sf, hook):
     assert rows(session)[(a.digest_id, "webhook")].attempts == 1 and hook.n == 1
 
 
+# --- a destination changed or a channel disabled between runs ------------------------------------------
+# The destination is never stored (a delivery row has only the channel): every send reads the settings it is given,
+# so after `.env` changes and the worker is recreated, the next digest and the retry of an earlier one both use the
+# new value, and a channel taken out of DELIVERY_CHANNELS is neither sent nor retried.
+
+NEW_WEBHOOK = "https://example.com/webhook/ZZNEWHOOK-19c2"
+
+
+def test_a_changed_webhook_url_is_used_by_the_next_digest_and_by_the_retry(session, sf, monkeypatch):
+    h = use_hook(monkeypatch, 500, 204)
+    a = run(sf, webhook_cfg())
+    assert a.delivery == "webhook=failed(http_500)"
+    b = run(sf, webhook_cfg(webhook_url=NEW_WEBHOOK), now=NOW + timedelta(days=1))
+    assert b.delivery == f"webhook=sent; retried digest {a.digest_id}: webhook=sent"
+    assert [str(r.url) for r in h.requests] == [WEBHOOK, NEW_WEBHOOK, NEW_WEBHOOK]  # nothing more to the old URL
+
+
+def test_a_changed_email_recipient_gets_the_next_digest_and_the_old_one_nothing(session, sf, smtp):
+    old, new = "old@example.com", "new@example.com"
+    assert run(sf, cfg(delivery_channels="email", digest_to=old)).delivery == "email=sent"
+    assert run(sf, cfg(delivery_channels="email", digest_to=new), now=NOW + timedelta(days=1)).delivery == "email=sent"
+    assert len(smtp.messages) == 2 and smtp.parsed(-1)["To"] == new
+    assert [old in r for r in smtp.rcpts] == [True, False] and new in smtp.rcpts[1]
+
+
+@pytest.mark.parametrize("still_enabled", ["web,email,atom", "web,atom"])
+def test_a_disabled_channel_is_not_sent_nor_is_its_earlier_failure_retried(session, sf, monkeypatch, smtp, still_enabled):
+    h = use_hook(monkeypatch, 500)
+    a = run(sf, cfg(delivery_channels="web,email,webhook,atom"))
+    assert a.delivery == "email=sent webhook=failed(http_500)" and h.n == 1
+    s = cfg(delivery_channels=still_enabled)
+    b = run(sf, s, now=NOW + timedelta(days=1))
+    assert b.delivery == ("email=sent" if "email" in still_enabled else jobs.NO_CHANNELS)
+    assert h.n == 1  # neither the new digest nor the retry of the earlier one went to the webhook
+    r = rows(session)
+    assert (r[(a.digest_id, "webhook")].status, r[(a.digest_id, "webhook")].attempts) == ("failed", 1)
+    assert (b.digest_id, "webhook") not in r
+    # an automatic call for the disabled channel sends nothing either
+    assert deliver_digest(sf, s, a.digest_id, channels={"webhook"}) == deliver.NO_CHANNELS and h.n == 1
+
+
+def test_a_webhook_url_emptied_while_still_enabled_sends_nothing(session, sf, hook):
+    rep = run(sf, webhook_cfg(webhook_url=""))
+    assert rep.delivery == "webhook=failed(not_configured)" and hook.n == 0
+
+
 # --- CLI ---------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -815,6 +861,23 @@ def test_cli_deliver_manual_resend(session, sf, cli_env, monkeypatch, capsys):
         main(["deliver", "--digest", "1", "--channel", "atom"])
     with pytest.raises(SystemExit):
         main(["deliver"])
+
+
+def test_cli_deliver_after_env_change_uses_the_new_webhook_url_and_refuses_a_disabled_channel(session, sf, cli_env, monkeypatch, capsys):
+    """A new process (a recreated worker, or `docker compose exec ... deliver`) reads the changed environment."""
+    h = use_hook(monkeypatch, 500, 204)
+    assert main(["digest", "--once"]) == 0
+    capsys.readouterr()
+    monkeypatch.setenv("WEBHOOK_URL", NEW_WEBHOOK)
+    get_settings.cache_clear()
+    assert main(["deliver", "--digest", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "webhook=sent" in out and NEW_WEBHOOK not in out
+    assert [str(r.url) for r in h.requests] == [WEBHOOK, NEW_WEBHOOK]
+    monkeypatch.setenv("DELIVERY_CHANNELS", "web,atom")
+    get_settings.cache_clear()
+    assert main(["deliver", "--digest", "1", "--channel", "webhook", "--force"]) == 1
+    assert "not enabled" in capsys.readouterr().err and h.n == 2
 
 
 class LocalReceiver:
