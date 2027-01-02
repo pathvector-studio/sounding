@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import gzip
 import logging
+import socket
+import ssl
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -427,6 +429,52 @@ def test_timeout_and_connection_errors(session):
 
     e.feeds.routes[FEED] = refuse
     assert e.one().error == "connection_error"
+
+
+def _raises_connect_error(cause: BaseException):
+    """Raise httpx.ConnectError chained from ``cause``, as httpx's transport does (the message names the host)."""
+
+    def handler(request):
+        raise httpx.ConnectError(f"secret-host.example.com: {cause}", request=request) from cause
+
+    return handler
+
+
+NETWORK_FAILURES = [
+    (socket.gaierror(socket.EAI_NONAME, "Name or service not known"), "dns_error"),
+    (ConnectionRefusedError(111, "Connection refused"), "connection_refused"),
+    (ssl.SSLCertVerificationError(1, "certificate verify failed: self-signed certificate"), "tls_certificate_error"),
+    (ssl.SSLError(1, "wrong version number"), "tls_error"),
+    (OSError(113, "No route to host"), "connection_error"),
+]
+
+
+@pytest.mark.parametrize(("cause", "code"), NETWORK_FAILURES, ids=[c for _, c in NETWORK_FAILURES])
+def test_network_failures_are_told_apart(env, caplog, cause, code):
+    """DNS, refused and TLS failures each get their own token in the source, job_runs, `sources` and the log;
+    the etag is kept so the next run is still a conditional GET, and the next success clears the failure."""
+    from sounding.cli import format_sources
+
+    env.one()
+    cursor = env.source().cursor
+    env.feeds.routes[FEED] = _raises_connect_error(cause)
+    caplog.set_level(logging.WARNING, logger="sounding.jobs")
+    for n in (1, 2):
+        out = env.one(now=NOW + timedelta(hours=n))
+        assert (out.status, out.error) == ("failed", code)
+    src = env.source()
+    assert (src.last_status, src.last_error, src.consecutive_failures) == ("failed", code, 2)
+    assert src.cursor == cursor
+    assert _fetch_runs(env.session)[1:] == [("failed", code), ("failed", code)]
+    assert f"status=failed consecutive_failures=2 error={code}" in format_sources(env.session)
+    assert f"fetch failed for rss {FEED}: {code}" in caplog.text
+    assert "secret-host" not in caplog.text + (src.last_error or "")
+
+    env.feeds.routes[FEED] = httpx.Response(304)
+    out = env.one(now=NOW + timedelta(hours=3))
+    assert out.status == "ok" and env.feeds.requests[-1].headers["if-none-match"] == '"v1"'
+    src = env.source()
+    assert (src.last_status, src.last_error, src.consecutive_failures) == ("ok", None, 0)
 
 
 def test_broken_xml_is_parse_error(session):
