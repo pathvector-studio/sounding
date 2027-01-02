@@ -7,6 +7,7 @@ Each pull request adds its lines under `[Unreleased]` (CI checks it; see RELEASI
 ## [Unreleased]
 
 ### Added
+- `python -m sounding status`: a new `last backup` line shows when the newest backup was taken and how long ago, and says `STALE` when it is older than 36 hours (a daily backup was missed). `scripts/backup.sh` now records each snapshot (its name only, never the path) as a `job_runs` row, which the status page also lists as the `backup` job. Backups taken by older versions are not shown until the next `backup.sh`; nothing new is scheduled or sent.
 - `python -m sounding status`: the `last digest` line now shows when it was built and how long ago, and a new `digest schedule` line says `up to date` or `OVERDUE` when the digest of the latest `profile.digest.schedule` time is still missing an hour later (before the first digest it says `no digest yet` instead), so a stopped worker or scheduler is noticed. Read-only; nothing is sent.
 - `python -m sounding status`: after the per-channel delivery lines, a "failed deliveries" list shows every email or webhook delivery that is still failed (newest first, up to 20) with its digest, attempts, time and error, the same list as the status page. Read-only; resend with `python -m sounding deliver` as before.
 - CLI: `python -m sounding --version` prints the running version, and `python -m sounding status` starts with a `version` line, so an upgrade or restore can be checked against the intended release (`/healthz` is unchanged and still returns only `ok`).

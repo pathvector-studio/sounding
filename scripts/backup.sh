@@ -10,6 +10,7 @@
 #   MANIFEST       creation time, Sounding version, migration revision, sha256 of db.dump and row counts
 #                  (restore.sh compares the checksum and the counts)
 # The newest BACKUP_KEEP (default 14) snapshots are kept; older ones are deleted.
+# Each snapshot is also recorded in job_runs (job='backup'), so `python -m sounding status` shows its age.
 #
 # Not included: .env (keep the secrets, e.g. WEB_DB_PASSWORD and the LLM key, somewhere
 # safe yourself).
@@ -32,6 +33,7 @@ case "$BACKUP_KEEP" in ''|*[!0-9]*|0) die "BACKUP_KEEP must be a positive intege
 
 mkdir -p "$BACKUP_DIR"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 dest="$BACKUP_DIR/$stamp"
 tmp="$BACKUP_DIR/.$stamp.partial"
 [ ! -e "$dest" ] || die "snapshot $dest already exists (run again in a second)."
@@ -81,6 +83,17 @@ alembic="$(docker compose exec -T sounding-db sh -c \
 mv "$tmp" "$dest"
 trap - EXIT
 ok "snapshot written: $dest"
+
+# Tell the database, so `python -m sounding status` (and the status page) can show the age of the last backup:
+# one job_runs row (job='backup'). Only the snapshot name is stored, never the path. Taken after the dump, so the
+# snapshot itself does not contain it. A failure here does not fail the backup.
+if printf "insert into job_runs (job, started_at, finished_at, status, counts) values ('backup', '%s', now(), 'ok', '{\"snapshot\": \"%s\"}');\n" \
+     "$started" "$stamp" \
+   | docker compose exec -T sounding-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q -v ON_ERROR_STOP=1' >/dev/null; then
+  ok "recorded in job_runs (shown by: python -m sounding status)"
+else
+  printf ' ! could not record the backup in job_runs; the snapshot is fine, but status will not show it\n' >&2
+fi
 
 # Retention: delete all but the newest BACKUP_KEEP snapshots.
 n=0
