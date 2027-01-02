@@ -2,7 +2,10 @@
 
 Only the feed itself is fetched (never the article pages). The feed URL is the ``sources.key``.
 Conditional GET with ``{"etag", "last_modified"}``; redirects are followed by hand (at most 5,
-http/https only, every hop checked); the body is streamed and capped at 5 MiB.
+http/https only, every hop checked); the body is streamed and capped at 5 MiB (counted after
+gzip/deflate decoding). ``EXTERNAL_TIMEOUT_SECONDS`` bounds each connect/read; the whole fetch
+(all hops and the body) is also bounded by ``FETCH_DEADLINE_FACTOR`` times that, so a server
+that trickles bytes cannot hold the worker.
 
 FETCH_CONTACT goes into the User-Agent only. It is never logged and never put in an error, and
 errors carry fixed tokens, never server output or the URL.
@@ -13,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from time import struct_time
@@ -34,6 +38,7 @@ log = logging.getLogger(__name__)
 
 MAX_REDIRECTS = 5
 MAX_BODY_BYTES = 5 * 1024 * 1024
+FETCH_DEADLINE_FACTOR = 4  # whole fetch <= 4 x EXTERNAL_TIMEOUT_SECONDS (120 s by default)
 REPO_URL = "https://github.com/pathvector-studio/sounding"
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
@@ -110,9 +115,11 @@ class RssAdapter:
         settings: Settings,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        monotonic: Callable[[], float] = time.monotonic,
     ):
         self._settings = settings
         self._clock = clock
+        self._monotonic = monotonic
         self._client = httpx.Client(
             transport=transport,
             timeout=float(settings.external_timeout_seconds),
@@ -128,8 +135,11 @@ class RssAdapter:
 
     def _get(self, url: str, headers: dict[str, str]) -> tuple[httpx.Response, bytes]:
         """GET following up to MAX_REDIRECTS redirects; returns (response, body)."""
+        deadline = self._monotonic() + FETCH_DEADLINE_FACTOR * float(self._settings.external_timeout_seconds)
         for hop in range(MAX_REDIRECTS + 1):
             _check_url(url)
+            if self._monotonic() > deadline:
+                raise SourceError("timeout")
             try:
                 with self._client.stream("GET", url, headers=headers) as resp:
                     if resp.status_code in _REDIRECT_STATUSES:
@@ -156,6 +166,8 @@ class RssAdapter:
                         buf.extend(chunk)
                         if len(buf) > MAX_BODY_BYTES:
                             raise SourceError("response_too_large")
+                        if self._monotonic() > deadline:
+                            raise SourceError("timeout")
                     return resp, bytes(buf)
             except SourceError:
                 raise
