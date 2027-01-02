@@ -17,6 +17,7 @@ from sounding.version import app_version
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 RECENT_JOB_RUNS = 10
 DIGEST_GRACE = timedelta(hours=1)  # time a scheduled digest run gets before `status` calls it overdue
+BACKUP_STALE_AFTER = timedelta(hours=36)  # a daily backup (README) missed once: `status` calls the last one stale
 
 
 def alembic_config():
@@ -89,8 +90,30 @@ def format_status(session: Session, settings: Settings | None = None) -> str:
         lines.append(f"last summarize: {last.started_at.isoformat()} {last.status}{reason} counts={last.counts}")
     lines.append(format_last_digest(session))
     lines.append(format_digest_freshness(session, settings))
-    lines += format_delivery_status(session, settings)
+    lines.append(format_last_backup(session))
+    lines += format_delivery_status(session, settings)  # last: ends with the list of failed deliveries
     return "\n".join(lines)
+
+
+def format_last_backup(session: Session, now: datetime | None = None) -> str:
+    """The newest snapshot ``scripts/backup.sh`` recorded (a ``job_runs`` row, job='backup'), its age, and STALE when
+    it is older than ``BACKUP_STALE_AFTER``. The snapshots live on the host, so this is what the DB was told, not a
+    look at ``BACKUP_DIR``."""
+    run = session.scalar(
+        select(JobRun).where(JobRun.job == "backup", JobRun.status == "ok").order_by(JobRun.started_at.desc(), JobRun.id.desc()).limit(1)
+    )
+    if run is None:
+        return "last backup: (none recorded) - take one on the host: scripts/backup.sh"
+    now = now or datetime.now(UTC)
+    age = now - run.started_at
+    snap = (run.counts or {}).get("snapshot")
+    detail = f"{run.started_at.isoformat(timespec='minutes')} ({_age(age)} ago){f' snapshot={snap}' if snap else ''}"
+    if age <= BACKUP_STALE_AFTER:
+        return f"last backup: {detail}"
+    return (
+        f"last backup: STALE - {detail}, older than {_age(BACKUP_STALE_AFTER)}. "
+        "Is the backup cron running? Check its log for a line with ✗ and that BACKUP_DIR's disk is mounted"
+    )
 
 
 def _age(delta: timedelta) -> str:
