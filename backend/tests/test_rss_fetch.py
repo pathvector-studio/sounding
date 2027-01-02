@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import logging
 import socket
 import ssl
@@ -249,6 +250,81 @@ def test_oversized_streaming_stops_early(session, monkeypatch):
     e = Env(session, {FEED: httpx.Response(200, stream=Stream())})
     assert e.one().error == "response_too_large"
     assert len(read) < 10
+
+
+def test_tens_of_megabytes_stop_at_the_real_cap_and_the_next_run_tries_again(env):
+    """A 40 MB body with no Content-Length, at the default 5 MiB cap: stops after ~5 MiB, fails as
+    response_too_large, keeps the conditional-GET cursor, and the next run fetches normally."""
+    env.one()
+    cursor = env.source().cursor
+    read = []
+
+    class Huge(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(40 * 16):  # 40 MB in 64 KiB chunks
+                read.append(1)
+                yield b"z" * 65536
+
+    env.feeds.routes[FEED] = lambda request: httpx.Response(200, stream=Huge())
+    out = env.one()
+    assert out.status == "failed" and out.error == "response_too_large"
+    assert len(read) <= rss_mod.MAX_BODY_BYTES // 65536 + 1
+    src = env.source()
+    assert src.cursor == cursor and src.consecutive_failures == 1 and src.last_error == "response_too_large"
+
+    env.feeds.routes[FEED] = ok(RSS2)
+    out = env.one()
+    assert out.status == "ok" and env.feeds.requests[-1].headers["if-none-match"] == '"v1"'
+    assert env.source().consecutive_failures == 0
+
+
+def test_gzip_bomb_is_capped_after_decoding(session):
+    """A small gzip body that inflates past the cap is counted after decoding, not by its wire size."""
+    bomb = gzip.compress(b"\0" * (rss_mod.MAX_BODY_BYTES + 1))
+    assert len(bomb) < 64 * 1024
+    e = Env(session, {FEED: httpx.Response(200, content=bomb, headers={"content-encoding": "gzip"})})
+    out = e.one()
+    assert out.status == "failed" and out.error == "response_too_large"
+
+
+class FakeMonotonic:
+    def __init__(self, step: float):
+        self.t, self.step = 0.0, step
+
+    def __call__(self) -> float:
+        self.t += self.step
+        return self.t
+
+
+def test_a_trickling_body_hits_the_whole_fetch_deadline(session):
+    """Each read arrives inside EXTERNAL_TIMEOUT_SECONDS, but the fetch as a whole is bounded."""
+    e = Env(session, {})
+    read = []
+
+    class Trickle(httpx.SyncByteStream):
+        def __iter__(self):
+            while len(read) < 10_000:
+                read.append(1)
+                yield b"<"
+
+    e.feeds.routes[FEED] = lambda request: httpx.Response(200, stream=Trickle())
+    e.adapter = RssAdapter(e.settings, transport=httpx.MockTransport(e.feeds), clock=lambda: NOW, monotonic=FakeMonotonic(10))
+    out = e.one()
+    assert out.status == "failed" and out.error == "timeout"
+    deadline = rss_mod.FETCH_DEADLINE_FACTOR * e.settings.external_timeout_seconds
+    assert len(read) <= deadline // 10 + 1
+    assert e.source().consecutive_failures == 1
+
+
+def test_slow_redirect_hops_share_one_deadline(session):
+    """Five allowed redirects that each take ~a full timeout do not add up to five timeouts."""
+    start, routes = redirect_chain(5)
+    e = Env(session, routes, feeds=(start,))
+    step = float(e.settings.external_timeout_seconds)
+    e.adapter = RssAdapter(e.settings, transport=httpx.MockTransport(e.feeds), clock=lambda: NOW, monotonic=FakeMonotonic(step))
+    out = e.one()
+    assert out.status == "failed" and out.error == "timeout"
+    assert len(e.feeds.requests) < 6
 
 
 @pytest.mark.parametrize("status", [404, 410, 500, 503])
