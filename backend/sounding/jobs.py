@@ -30,6 +30,11 @@ from sounding.sources.base import AncestorFetcher, SourceAdapter, SourceError
 log = logging.getLogger(__name__)
 
 WARN_AFTER_FAILURES = 3
+# A 429/503 with ``Retry-After`` makes the source wait that long before it is fetched again (checked at the start of
+# each run). The wait lives in the cursor under this key; a bogus huge value is capped so a source is never parked
+# for long. It is not a setting (YAGNI).
+RETRY_AFTER_KEY = "retry_after_until"
+RETRY_AFTER_MAX_SECONDS = 24 * 3600
 _KIND_ORDER = {"ietf_mail": 0, "rss": 1}
 
 SessionFactory = Callable[[], Session]
@@ -85,6 +90,14 @@ def _finish(
     return SourceOutcome(source.kind, source.key, status, counts, error)
 
 
+def _parse_until(value: Any) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+    return when if when is None or when.tzinfo else when.replace(tzinfo=UTC)
+
+
 def _fetch_one(
     session_factory: SessionFactory, settings: Settings, adapter: SourceAdapter, source_id: int, now: datetime
 ) -> SourceOutcome:
@@ -104,7 +117,21 @@ def _fetch_one(
                     session, source, started=started, status="skipped", last_status="skipped",
                     counts={"reason": reason}, error=reason,
                 )
-        cursor = dict(source.cursor) if source.cursor else None
+        stored = dict(source.cursor) if source.cursor else {}
+        until = _parse_until(stored.pop(RETRY_AFTER_KEY, None))
+        if until is not None and now < until:
+            # The server asked us to wait: no request, and the source's state (last error, failure count) is kept.
+            session.add(
+                JobRun(
+                    job="fetch", source_id=source.id, started_at=started, finished_at=datetime.now(UTC),
+                    status="skipped", counts={"reason": "retry_after", RETRY_AFTER_KEY: until.isoformat()},
+                    error="retry_after",
+                )
+            )
+            session.commit()
+            return SourceOutcome(source.kind, source.key, "skipped", {"reason": "retry_after"}, "retry_after")
+        # The adapter never sees the wait; a cursor it returns replaces the whole thing, so the wait ends there.
+        cursor = stored or None
         try:
             result = adapter.fetch(source, cursor)
             if result.not_found:
@@ -146,8 +173,14 @@ def _fetch_one(
             log.warning("fetch failed for %s %s: %s", source.kind, source.key, code)
             source = session.get(Source, source_id)
             assert source is not None
+            counts = {}
+            wait = exc.retry_after if isinstance(exc, SourceError) else None
+            if wait is not None:
+                until = now + timedelta(seconds=min(wait, RETRY_AFTER_MAX_SECONDS))
+                counts = {RETRY_AFTER_KEY: until.isoformat()}
+                source.cursor = {**stored, RETRY_AFTER_KEY: until.isoformat()}
             return _finish(
-                session, source, started=started, status="failed", last_status="failed", counts={}, error=code
+                session, source, started=started, status="failed", last_status="failed", counts=counts, error=code
             )
 
 

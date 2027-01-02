@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -89,13 +89,13 @@ class Env:
         self.adapter = RssAdapter(self.settings, transport=httpx.MockTransport(self.feeds), clock=lambda: NOW)
         self.profile = Profile(feeds=[Feed(url=u) for u in feeds])
 
-    def run(self, **kw):
+    def run(self, now=NOW, **kw):
         return run_fetch(
-            get_session_factory(), self.settings, adapters={"rss": self.adapter}, profile=self.profile, now=NOW, **kw
+            get_session_factory(), self.settings, adapters={"rss": self.adapter}, profile=self.profile, now=now, **kw
         )
 
-    def one(self):
-        (out,) = self.run()
+    def one(self, now=NOW):
+        (out,) = self.run(now=now)
         return out
 
     def items(self):
@@ -256,6 +256,87 @@ def test_http_errors_use_fixed_codes(session, status):
     assert out.status == "failed" and out.error == f"http_{status}"
     assert "secret" not in (e.source().last_error or "")
     assert e.source().consecutive_failures == 1
+
+
+def _fetch_runs(session):
+    session.expire_all()
+    return [(r.status, r.error) for r in session.scalars(select(JobRun).where(JobRun.job == "fetch").order_by(JobRun.id))]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_retry_after_seconds_defers_the_next_fetch(session, status):
+    """A 429/503 with Retry-After: later runs inside the wait send no request and count no failure; after it, fetch."""
+    e = Env(session, {FEED: httpx.Response(status, headers={"retry-after": "7200"})})
+    out = e.one()
+    assert out.status == "failed" and out.error == f"http_{status}"
+    until = datetime(2026, 11, 8, 14, 0, tzinfo=UTC)
+    assert out.counts == {"retry_after_until": until.isoformat()}
+    assert e.source().cursor == {"retry_after_until": until.isoformat()}
+
+    for later in (NOW + timedelta(hours=1), until - timedelta(seconds=1)):  # hourly runs inside the wait
+        out = e.one(now=later)
+        assert (out.status, out.error) == ("skipped", "retry_after")
+    assert len(e.feeds.requests) == 1
+    src = e.source()
+    # The source still reads as the 429/503 it got, and the wait is not counted as more failures.
+    assert (src.last_status, src.last_error, src.consecutive_failures) == ("failed", f"http_{status}", 1)
+
+    e.feeds.routes[FEED] = ok(RSS2, etag='"v1"')
+    out = e.one(now=until)
+    assert out.status == "ok" and out.counts["new"] == 2 and len(e.feeds.requests) == 2
+    src = e.source()
+    assert src.cursor == {"etag": '"v1"', "last_modified": None} and src.consecutive_failures == 0
+    assert _fetch_runs(session) == [
+        ("failed", f"http_{status}"), ("skipped", "retry_after"), ("skipped", "retry_after"), ("ok", None),
+    ]
+
+
+def test_retry_after_keeps_the_conditional_get_cursor(env):
+    """The wait sits beside the etag; the adapter never sees it, and the next request is still conditional."""
+    env.one()
+    env.feeds.routes[FEED] = httpx.Response(429, headers={"retry-after": "Sun, 08 Nov 2026 13:00:00 GMT"})
+    out = env.one()
+    assert out.counts == {"retry_after_until": "2026-11-08T13:00:00+00:00"}
+    assert env.source().cursor == {
+        "etag": '"v1"', "last_modified": "Sat, 07 Nov 2026 09:00:00 GMT",
+        "retry_after_until": "2026-11-08T13:00:00+00:00",
+    }
+    env.feeds.routes[FEED] = httpx.Response(304)
+    out = env.one(now=NOW + timedelta(hours=1))
+    assert out.status == "ok"
+    sent = env.feeds.requests[-1].headers
+    assert sent["if-none-match"] == '"v1"'
+    assert env.source().cursor == {"etag": '"v1"', "last_modified": "Sat, 07 Nov 2026 09:00:00 GMT"}
+
+
+def test_retry_after_is_capped_at_a_day(session):
+    e = Env(session, {FEED: httpx.Response(429, headers={"retry-after": "99999999"})})
+    assert e.one().counts == {"retry_after_until": (NOW + timedelta(days=1)).isoformat()}
+    assert e.one(now=NOW + timedelta(days=1)).error == "http_429"  # asked again after a day, not parked for years
+    assert len(e.feeds.requests) == 2
+
+
+@pytest.mark.parametrize("headers", [{}, {"retry-after": "soon"}, {"retry-after": "-5"}])
+def test_429_without_a_usable_retry_after_is_a_plain_failure(session, headers):
+    """No (usable) Retry-After: same as before, the next run tries again."""
+    e = Env(session, {FEED: httpx.Response(429, headers=headers)})
+    out = e.one()
+    assert out.error == "http_429" and out.counts == {} and e.source().cursor is None
+    assert e.one().error == "http_429" and len(e.feeds.requests) == 2
+
+
+def test_retry_after_on_other_statuses_is_ignored(session):
+    e = Env(session, {FEED: httpx.Response(500, headers={"retry-after": "3600"})})
+    assert e.one().counts == {} and e.one().error == "http_500"
+    assert len(e.feeds.requests) == 2
+
+
+def test_a_deferred_source_does_not_hold_up_the_others(session):
+    other = "https://example.com/b.xml"
+    e = Env(session, {FEED: httpx.Response(429, headers={"retry-after": "3600"}), other: ok(ATOM)}, feeds=(FEED, other))
+    e.run()
+    outs = e.run(now=NOW + timedelta(minutes=30))
+    assert sorted((o.key, o.status) for o in outs) == [(other, "ok"), (FEED, "skipped")]
 
 
 def test_timeout_and_connection_errors(session):
